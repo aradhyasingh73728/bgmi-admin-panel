@@ -1,5 +1,6 @@
 import React, {
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -39,6 +40,21 @@ const TDM_MAPS = [
 const CLASSIC_MAPS = [
   "Erangel", "Livik", "Miramar", "Sanhok", "Vikendi",
 ];
+
+// Table me ek baar me kitni rows render hon (baaki "Show more" se).
+// History bahut badi ho sakti hai, sab render karne se page bhaari hota hai.
+const PAGE_SIZE = 50;
+
+// Server (free hosting) so jaye to first load slow hota hai,
+// itne ms baad "server jag raha hai" message dikhate hain.
+const SLOW_LOAD_MS = 4000;
+
+/*
+  Sirf memory me cache (page se bahar jaake wapas aane par list turant
+  dikhe, background me fresh data aata rahe). localStorage me nahi.
+*/
+let cachedTournaments = null;
+let cachedDailyRules = null;
 
 // ==================================================
 // HELPERS
@@ -102,13 +118,24 @@ const EMPTY_FORM = {
 // ==================================================
 
 const TournamentManagement = () => {
-  const [tournaments, setTournaments] = useState([]);
+  // Cache ho to turant dikhao
+  const [tournaments, setTournaments] = useState(
+    () => cachedTournaments || []
+  );
 
-  const [loading, setLoading] = useState(true);
+  // loading = pehli baar data aa raha hai aur dikhane ko kuch nahi
+  const [loading, setLoading] = useState(() => cachedTournaments === null);
+
+  // refreshing = Refresh button / background reload
+  const [refreshing, setRefreshing] = useState(false);
+  const [slowLoad, setSlowLoad] = useState(false);
+
   const [saving, setSaving] = useState(false);
   const [actionId, setActionId] = useState("");
 
-  const [dailyRules, setDailyRules] = useState({});
+  const [dailyRules, setDailyRules] = useState(
+    () => cachedDailyRules || {}
+  );
   const [dailyActionId, setDailyActionId] = useState("");
 
   const [error, setError] = useState("");
@@ -121,6 +148,8 @@ const TournamentManagement = () => {
   const [activeSection, setActiveSection] = useState("today");
   const [today, setToday] = useState(getTodayDate());
 
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState("");
 
@@ -128,6 +157,9 @@ const TournamentManagement = () => {
     ...EMPTY_FORM,
     date: getTodayDate(),
   });
+
+  // Search typing ke time table baar-baar poora re-render na ho
+  const deferredSearch = useDeferredValue(search);
 
   // Custom confirm dialog (replaces the browser's native confirm)
   const [confirmState, setConfirmState] = useState(null);
@@ -162,6 +194,18 @@ const TournamentManagement = () => {
   // Latest-request guard (prevents stale responses from overwriting new data)
   const loadRequestRef = useRef(0);
 
+  // Cache tab hi update hoga jab server se kam se kam ek baar data aa chuka ho
+  const hasLoadedTournamentsRef = useRef(cachedTournaments !== null);
+  const hasLoadedDailyRef = useRef(cachedDailyRules !== null);
+
+  useEffect(() => {
+    if (hasLoadedTournamentsRef.current) cachedTournaments = tournaments;
+  }, [tournaments]);
+
+  useEffect(() => {
+    if (hasLoadedDailyRef.current) cachedDailyRules = dailyRules;
+  }, [dailyRules]);
+
   // ==================================================
   // AUTO DATE REFRESH
   // ==================================================
@@ -191,6 +235,21 @@ const TournamentManagement = () => {
 
     return () => clearTimeout(timer);
   }, [success, error]);
+
+  // ==================================================
+  // SLOW SERVER MESSAGE
+  // ==================================================
+
+  useEffect(() => {
+    if (!loading) {
+      setSlowLoad(false);
+      return undefined;
+    }
+
+    const timer = setTimeout(() => setSlowLoad(true), SLOW_LOAD_MS);
+
+    return () => clearTimeout(timer);
+  }, [loading]);
 
   // ==================================================
   // API REQUEST
@@ -246,52 +305,77 @@ const TournamentManagement = () => {
 
   // ==================================================
   // LOAD DATA
+  // Tournaments aur daily-repeat alag-alag aate hain:
+  // tournaments aate hi table dikh jata hai, daily-repeat ka wait nahi.
+  // manual = true => Refresh button ka spinner chalta hai
   // ==================================================
 
   const loadTournaments = useCallback(
-    async (showLoader = false) => {
+    async (manual = false) => {
       const requestId = ++loadRequestRef.current;
 
-      if (showLoader) setLoading(true);
+      if (manual) setRefreshing(true);
 
-      try {
-        const [tournamentResult, dailyResult] = await Promise.all([
-          apiRequest("/api/admin/tournaments"),
-          apiRequest("/api/admin/daily-repeat"),
-        ]);
+      const tournamentsTask = apiRequest("/api/admin/tournaments")
+        .then((result) => {
+          // Ignore the response if a newer request has started
+          if (requestId !== loadRequestRef.current) return;
 
-        // Ignore the response if a newer request has started
-        if (requestId !== loadRequestRef.current) return;
+          hasLoadedTournamentsRef.current = true;
 
-        setTournaments(
-          Array.isArray(tournamentResult.tournaments)
-            ? tournamentResult.tournaments
-            : []
-        );
+          setTournaments(
+            Array.isArray(result.tournaments) ? result.tournaments : []
+          );
 
-        const rulesMap = {};
+          // Table turant dikhao
+          setLoading(false);
+        })
+        .catch((err) => {
+          if (requestId !== loadRequestRef.current) return;
 
-        (dailyResult.rules || []).forEach((rule) => {
-          rulesMap[rule.source_tournament_id] = {
-            active: Boolean(rule.active),
-            next_run_date: rule.next_run_date || "",
-          };
+          console.error("Tournament load error:", err);
+          setError(err.message || "Unable to load tournament data.");
         });
 
-        setDailyRules(rulesMap);
-      } catch (err) {
-        if (requestId !== loadRequestRef.current) return;
-        console.error("Tournament load error:", err);
-        setError(err.message || "Unable to load tournament data.");
-      } finally {
-        if (requestId === loadRequestRef.current) setLoading(false);
+      const dailyTask = apiRequest("/api/admin/daily-repeat")
+        .then((result) => {
+          if (requestId !== loadRequestRef.current) return;
+
+          const rulesMap = {};
+
+          (result.rules || []).forEach((rule) => {
+            rulesMap[rule.source_tournament_id] = {
+              active: Boolean(rule.active),
+              next_run_date: rule.next_run_date || "",
+            };
+          });
+
+          hasLoadedDailyRef.current = true;
+
+          setDailyRules(rulesMap);
+        })
+        .catch((err) => {
+          if (requestId !== loadRequestRef.current) return;
+
+          console.error("Daily repeat load error:", err);
+          setError(
+            err.message || "Unable to load daily repeat information."
+          );
+        });
+
+      await Promise.all([tournamentsTask, dailyTask]);
+
+      if (requestId === loadRequestRef.current) {
+        setLoading(false);
+        setRefreshing(false);
       }
     },
     [apiRequest]
   );
 
+  // Cache ho to background me chupchap refresh, nahi to loader dikhta hai
   useEffect(() => {
-    loadTournaments(true);
+    loadTournaments(false);
   }, [loadTournaments]);
 
   // ==================================================
@@ -348,7 +432,7 @@ const TournamentManagement = () => {
   );
 
   const filteredTournaments = useMemo(() => {
-    const searchText = search.trim().toLowerCase();
+    const searchText = deferredSearch.trim().toLowerCase();
 
     return sectionTournaments.filter((tournament) => {
       const matchesSearch =
@@ -365,7 +449,19 @@ const TournamentManagement = () => {
 
       return matchesSearch && matchesStatus && matchesType;
     });
-  }, [sectionTournaments, search, filterStatus, filterType]);
+  }, [sectionTournaments, deferredSearch, filterStatus, filterType]);
+
+  // Section/filter/search badalne par paging wapas shuru se
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [activeSection, deferredSearch, filterStatus, filterType]);
+
+  const visibleTournaments = useMemo(
+    () => filteredTournaments.slice(0, visibleCount),
+    [filteredTournaments, visibleCount]
+  );
+
+  const remainingCount = filteredTournaments.length - visibleTournaments.length;
 
   // ==================================================
   // FORM HELPERS
@@ -605,7 +701,9 @@ const TournamentManagement = () => {
       }
 
       resetForm();
-      await loadTournaments();
+
+      // Fresh list background me aayegi, form turant band
+      loadTournaments();
     } catch (err) {
       console.error("Save tournament error:", err);
       setError(err.message || "Unable to save the tournament.");
@@ -650,10 +748,23 @@ const TournamentManagement = () => {
         }
       );
 
+      // Turant UI update (server ne success diya hai)
+      setTournaments((previous) =>
+        previous.map((item) =>
+          item.id === tournament.id
+            ? shouldPublish
+              ? { ...item, published: true, is_hidden: false }
+              : { ...item, is_hidden: true }
+            : item
+        )
+      );
+
       setSuccess(
         result.message || `Visibility updated for "${tournament.name}".`
       );
-      await loadTournaments();
+
+      // Aur background me server se sync
+      loadTournaments();
     } catch (err) {
       console.error("Visibility update error:", err);
       setError(err.message || "Unable to update visibility.");
@@ -703,12 +814,21 @@ const TournamentManagement = () => {
         { method: "PATCH", body: JSON.stringify({ status }) }
       );
 
+      // Turant UI update
+      setTournaments((previous) =>
+        previous.map((item) =>
+          item.id === tournament.id ? { ...item, status } : item
+        )
+      );
+
       setSuccess(result.message || "Tournament status updated.");
-      await loadTournaments();
+
+      // Background sync
+      loadTournaments();
     } catch (err) {
       console.error("Status update error:", err);
       setError(err.message || "Unable to update the status.");
-      await loadTournaments();
+      loadTournaments();
     } finally {
       setActionId("");
     }
@@ -743,12 +863,21 @@ const TournamentManagement = () => {
         { method: "POST", body: JSON.stringify({ enabled: newStatus }) }
       );
 
+      // Turant UI update (next run date background sync se aayegi)
+      setDailyRules((previous) => ({
+        ...previous,
+        [tournamentId]: {
+          active: newStatus,
+          next_run_date: previous[tournamentId]?.next_run_date || "",
+        },
+      }));
+
       setSuccess(
         result.message ||
           (newStatus ? "Daily repeat enabled." : "Daily repeat disabled.")
       );
 
-      await loadTournaments();
+      loadTournaments();
     } catch (err) {
       console.error("Daily repeat error:", err);
       setError(err.message || "Unable to update daily repeat.");
@@ -783,7 +912,9 @@ const TournamentManagement = () => {
       );
 
       setSuccess(result.message || `Tournament duplicated. New ID: ${newId}`);
-      await loadTournaments();
+
+      // Naya record server se aayega, background me
+      loadTournaments();
     } catch (err) {
       console.error("Duplicate error:", err);
       setError(err.message || "Unable to duplicate the tournament.");
@@ -826,11 +957,16 @@ const TournamentManagement = () => {
       const refundedPlayers = Number(result.result?.refunded_players || 0);
       const totalRefunded = Number(result.result?.total_refunded || 0);
 
+      // Server ne delete kar diya => list se turant hata do
+      setTournaments((previous) =>
+        previous.filter((item) => item.id !== tournament.id)
+      );
+
       setSuccess(
         `Tournament deleted. ${refundedPlayers} player${refundedPlayers === 1 ? "" : "s"} refunded, total ${money(totalRefunded)}.`
       );
 
-      await loadTournaments();
+      loadTournaments();
     } catch (err) {
       console.error("Delete error:", err);
       setError(err.message || "Unable to delete the tournament.");
@@ -885,7 +1021,10 @@ const TournamentManagement = () => {
   };
 
   const anyActionRunning =
-    loading || Boolean(actionId) || Boolean(dailyActionId);
+    loading ||
+    refreshing ||
+    Boolean(actionId) ||
+    Boolean(dailyActionId);
 
   // ==================================================
   // UI
@@ -913,8 +1052,8 @@ const TournamentManagement = () => {
             onClick={() => loadTournaments(true)}
             disabled={anyActionRunning}
           >
-            <span className={loading ? "tm-spin" : ""}>↻</span>
-            {loading ? "Refreshing..." : "Refresh"}
+            <span className={loading || refreshing ? "tm-spin" : ""}>↻</span>
+            {loading || refreshing ? "Refreshing..." : "Refresh"}
           </button>
 
           <button
@@ -1392,6 +1531,12 @@ const TournamentManagement = () => {
                 <td colSpan="9" className="tm-empty">
                   <span className="tm-loader" />
                   Loading tournaments...
+                  {slowLoad && (
+                    <small style={{ display: "block", marginTop: "8px" }}>
+                      The server is waking up, the first load can take up to a
+                      minute. Please wait.
+                    </small>
+                  )}
                 </td>
               </tr>
             ) : filteredTournaments.length === 0 ? (
@@ -1407,7 +1552,7 @@ const TournamentManagement = () => {
                 </td>
               </tr>
             ) : (
-              filteredTournaments.map((tournament) => {
+              visibleTournaments.map((tournament) => {
                 const busy = actionId === tournament.id;
                 const dailyBusy = dailyActionId === tournament.id;
 
@@ -1573,10 +1718,25 @@ const TournamentManagement = () => {
         </table>
         </div>
 
+        {remainingCount > 0 && (
+          <div style={{ textAlign: "center", padding: "16px" }}>
+            <button
+              type="button"
+              className="tm-btn tm-btn-secondary"
+              onClick={() =>
+                setVisibleCount((count) => count + PAGE_SIZE)
+              }
+            >
+              Show more ({remainingCount} remaining)
+            </button>
+          </div>
+        )}
+
         <div className="tm-table-footer">
           <span>
-            Showing <strong>{filteredTournaments.length}</strong> of{" "}
-            <strong>{tournaments.length}</strong> tournaments
+            Showing <strong>{visibleTournaments.length}</strong> of{" "}
+            <strong>{filteredTournaments.length}</strong> matching ·{" "}
+            <strong>{tournaments.length}</strong> total tournaments
           </span>
           <span>
             India date: <strong>{today}</strong>
