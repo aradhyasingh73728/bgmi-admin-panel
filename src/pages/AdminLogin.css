@@ -1,710 +1,250 @@
+/* CRIMSON ARENA — ADMIN LOGIN */
 
-/* =========================================
-   PREMIUM RED GAMING ADMIN LOGIN
-========================================= */
-
-* {
-  box-sizing: border-box;
-}
-
-.admin-auth-page {
+.ca-login-page {
   min-height: 100vh;
-  width: 100%;
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-
-  padding: 30px 16px;
-
-  background:
-    radial-gradient(
-      ellipse at 50% 45%,
-      rgba(110, 0, 15, 0.20),
-      transparent 55%
-    ),
-    linear-gradient(
-      135deg,
-      #080808 0%,
-      #12090b 50%,
-      #080808 100%
-    );
-
-  font-family: "Inter", "Segoe UI", sans-serif;
+  min-height: 100dvh;
+  background: #090909;
   color: #ffffff;
+  display: flex;
 }
 
-/* =========================================
-   BACKGROUND GRID
-========================================= */
+.ca-login-layout {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1.1fr 0.9fr;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
 
-.admin-bg-grid {
+.ca-login-hero {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 40px;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  background: #0d0d0f;
+}
+
+.ca-login-hero-img {
   position: absolute;
   inset: 0;
-
-  background-image:
-    linear-gradient(
-      rgba(255, 255, 255, 0.025) 1px,
-      transparent 1px
-    ),
-    linear-gradient(
-      90deg,
-      rgba(255, 255, 255, 0.025) 1px,
-      transparent 1px
-    );
-
-  background-size: 45px 45px;
-  opacity: 0.45;
-  pointer-events: none;
-}
-
-/* BACKGROUND GLOW */
-
-.admin-bg-glow {
-  position: absolute;
-  width: 420px;
-  height: 420px;
-  border-radius: 50%;
-  filter: blur(110px);
-  pointer-events: none;
-}
-
-.admin-glow-one {
-  top: -180px;
-  left: -120px;
-  background: rgba(210, 0, 30, 0.18);
-}
-
-.admin-glow-two {
-  bottom: -200px;
-  right: -120px;
-  background: rgba(255, 25, 45, 0.15);
-}
-
-/* =========================================
-   MAIN WRAPPER
-========================================= */
-
-.admin-auth-shell {
-  position: relative;
-  z-index: 2;
-
-  width: 100%;
-  max-width: 440px;
-
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-/* =========================================
-   LOGIN CARD
-========================================= */
-
-.admin-auth-card {
-  width: 100%;
-  position: relative;
-
-  padding: 38px 35px 25px;
-
-  background: linear-gradient(
-    145deg,
-    rgba(27, 23, 25, 0.98),
-    rgba(12, 12, 14, 0.99)
-  );
-
-  border: 1px solid rgba(255, 55, 75, 0.24);
-  border-radius: 19px;
-
-  box-shadow:
-    0 25px 80px rgba(0, 0, 0, 0.65),
-    0 0 35px rgba(220, 0, 35, 0.09),
-    inset 0 1px 0 rgba(255, 255, 255, 0.045);
-
-  overflow: hidden;
-
-  animation: adminCardAppear 0.65s ease both;
-}
-
-/* TOP RED LINE */
-
-.admin-card-top-line {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 3px;
-
-  background: linear-gradient(
-    90deg,
-    transparent,
-    #ff1e3c,
-    #ff697c,
-    #ff1e3c,
-    transparent
-  );
-
-  box-shadow: 0 0 18px rgba(255, 20, 55, 0.75);
-}
-
-/* =========================================
-   HEADER
-========================================= */
-
-.admin-auth-header {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-}
-
-/* LOGO */
-
-.admin-logo {
-  width: 68px;
-  height: 68px;
-
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  margin-bottom: 18px;
-
-  border-radius: 19px;
-
-  background: linear-gradient(
-    145deg,
-    #ff304c,
-    #a90020
-  );
-
-  border: 1px solid rgba(255, 120, 135, 0.45);
-
-  box-shadow:
-    0 0 25px rgba(255, 25, 55, 0.32),
-    inset 0 1px 5px rgba(255, 255, 255, 0.25);
-}
-
-.admin-logo-icon {
-  font-size: 34px;
-  color: #ffffff;
-  text-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
-}
-
-/* ACCESS BADGE */
-
-.admin-access-badge {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-
-  padding: 7px 12px;
-
-  color: #ff6679;
-  background: rgba(255, 35, 65, 0.08);
-
-  border: 1px solid rgba(255, 50, 75, 0.24);
-  border-radius: 30px;
-
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: 1.7px;
-}
-
-.admin-live-dot {
-  width: 7px;
-  height: 7px;
-
-  border-radius: 50%;
-  background: #ff304c;
-
-  box-shadow: 0 0 10px #ff304c;
-
-  animation: adminDotPulse 1.5s infinite;
-}
-
-/* TITLE */
-
-.admin-login-title {
-  margin: 21px 0 0;
-
-  color: #ffffff;
-
-  font-size: 29px;
-  font-weight: 900;
-  letter-spacing: 2px;
-}
-
-.admin-login-title span {
-  color: #ff304c;
-  text-shadow: 0 0 18px rgba(255, 35, 65, 0.35);
-}
-
-.admin-login-subtitle {
-  margin: 8px 0 0;
-
-  color: #ff6478;
-
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 3px;
-}
-
-.admin-login-description {
-  margin: 10px 0 0;
-
-  color: #88858a;
-  font-size: 12px;
-}
-
-/* =========================================
-   FORM
-========================================= */
-
-.admin-login-form {
-  display: flex;
-  flex-direction: column;
-  gap: 19px;
-
-  margin-top: 31px;
-}
-
-/* INPUT GROUP */
-
-.admin-input-group {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-
-.admin-input-group label {
-  color: #d8cbd0;
-
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 1.5px;
-}
-
-/* INPUT WRAPPER */
-
-.admin-input-wrapper {
-  width: 100%;
-  height: 51px;
-
-  display: flex;
-  align-items: center;
-  gap: 11px;
-
-  padding: 0 14px;
-
-  background: rgba(255, 255, 255, 0.035);
-
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  border-radius: 9px;
-
-  transition:
-    border-color 0.25s ease,
-    background 0.25s ease,
-    box-shadow 0.25s ease;
-}
-
-.admin-input-wrapper:focus-within {
-  border-color: rgba(255, 45, 70, 0.85);
-
-  background: rgba(255, 35, 60, 0.045);
-
-  box-shadow:
-    0 0 0 3px rgba(255, 35, 60, 0.09),
-    0 0 17px rgba(255, 35, 60, 0.08);
-}
-
-.admin-input-icon {
-  color: #ff5269;
-  font-size: 19px;
-  flex-shrink: 0;
-}
-
-.admin-input-wrapper input {
   width: 100%;
   height: 100%;
-
-  padding: 0;
-
-  background: transparent;
-  border: none;
-  outline: none;
-
-  color: #ffffff;
-
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
+  object-fit: cover;
+  opacity: 0.48;
 }
 
-.admin-input-wrapper input::placeholder {
-  color: #666166;
-  opacity: 1;
+.ca-login-hero-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(9, 9, 9, 0.72) 0%,
+    rgba(9, 9, 9, 0.45) 48%,
+    rgba(9, 9, 9, 0.94) 100%
+  );
 }
 
-.admin-input-wrapper input:disabled {
-  opacity: 0.6;
+.ca-login-hero-content {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 32px;
 }
 
-/* SHOW PASSWORD */
+.ca-login-hero-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
 
-.admin-password-toggle {
-  padding: 6px 3px;
+.ca-login-hero-logo {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  object-fit: cover;
+  border: 1px solid rgba(243, 38, 54, 0.45);
+}
 
-  color: #ff6679;
-  background: transparent;
+.ca-login-hero-kicker {
+  display: block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #f32636;
+}
 
-  border: none;
-
-  font-size: 9px;
+.ca-login-hero-brand h2 {
+  margin: 2px 0 0;
+  font-family: var(--ca-font-display, "Outfit", sans-serif);
+  font-size: 1.25rem;
   font-weight: 800;
-  letter-spacing: 1px;
-
-  cursor: pointer;
-  transition: color 0.2s ease;
-  flex-shrink: 0;
+  letter-spacing: 0.06em;
 }
 
-.admin-password-toggle:hover {
-  color: #ffffff;
+.ca-login-hero-copy {
+  max-width: 480px;
 }
 
-.admin-password-toggle:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
+.ca-login-hero-copy h1 {
+  margin: 0 0 12px;
+  font-family: var(--ca-font-display, "Outfit", sans-serif);
+  font-size: clamp(1.75rem, 2.8vw, 2.35rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
 }
 
-/* =========================================
-   LOGIN BUTTON
-========================================= */
+.ca-login-hero-copy p {
+  margin: 0;
+  color: #d4d4d8;
+  font-size: 0.95rem;
+  line-height: 1.65;
+}
 
-.admin-login-button {
-  width: 100%;
-  min-height: 52px;
-
-  margin-top: 5px;
-  padding: 0 18px;
-
+.ca-login-panel {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-
-  color: #ffffff;
-
-  background: linear-gradient(
-    110deg,
-    #b90025,
-    #f12848,
-    #c60029
+  padding: 28px;
+  background: radial-gradient(
+    circle at 75% 20%,
+    rgba(243, 38, 54, 0.1),
+    transparent 55%
   );
-
-  border: 1px solid rgba(255, 120, 135, 0.45);
-  border-radius: 9px;
-
-  box-shadow:
-    0 6px 20px rgba(220, 0, 40, 0.20),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
-
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 900;
-  letter-spacing: 1.2px;
-
-  cursor: pointer;
-
-  transition:
-    transform 0.25s ease,
-    box-shadow 0.25s ease,
-    filter 0.25s ease;
 }
 
-.admin-login-button:hover:not(:disabled) {
-  transform: translateY(-2px);
-
-  filter: brightness(1.13);
-
-  box-shadow:
-    0 9px 28px rgba(255, 20, 55, 0.35),
-    0 0 20px rgba(255, 20, 55, 0.15);
+.ca-login-card {
+  width: 100%;
+  max-width: 410px;
+  background: #171719;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 16px;
+  padding: 32px 28px;
 }
 
-.admin-login-button:active:not(:disabled) {
-  transform: scale(0.98);
-}
-
-.admin-login-button:disabled {
-  opacity: 0.75;
-  cursor: not-allowed;
-}
-
-.admin-button-arrow {
-  font-size: 19px;
-  transition: transform 0.2s ease;
-}
-
-.admin-login-button:hover:not(:disabled)
-.admin-button-arrow {
-  transform: translateX(4px);
-}
-
-/* LOADING SPINNER */
-
-.admin-button-spinner {
-  width: 17px;
-  height: 17px;
-
-  border: 2px solid rgba(255, 255, 255, 0.35);
-  border-top-color: #ffffff;
-
-  border-radius: 50%;
-
-  animation: adminSpin 0.7s linear infinite;
-}
-
-/* =========================================
-   ERROR MESSAGE
-========================================= */
-
-.admin-login-error {
-  display: flex;
+.ca-login-mobile-brand {
+  display: none;
   align-items: center;
   gap: 10px;
-
-  margin-top: 22px;
-  padding: 12px 13px;
-
-  color: #ff8291;
-
-  background: rgba(255, 35, 60, 0.09);
-
-  border: 1px solid rgba(255, 50, 75, 0.28);
-  border-radius: 9px;
-
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.5;
-
-  animation: adminErrorAppear 0.25s ease;
-}
-
-.admin-error-icon {
-  width: 19px;
-  height: 19px;
-  min-width: 19px;
-
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  color: #ffffff;
-  background: #e52c48;
-
-  border-radius: 50%;
-
-  font-size: 12px;
-  font-weight: 900;
-}
-
-/* =========================================
-   SECURITY MESSAGE
-========================================= */
-
-.admin-security-message {
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 9px;
-
-  margin-top: 4px;
-  padding: 13px 10px;
-
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px solid rgba(255, 255, 255, 0.055);
-  border-radius: 8px;
-}
-
-.admin-security-message span {
-  font-size: 16px;
-}
-
-.admin-security-message p {
-  margin: 0;
-
-  color: #817b80;
-
-  font-size: 10px;
-  line-height: 1.6;
-  text-align: center;
-}
-
-/* =========================================
-   FOOTER
-========================================= */
-
-.admin-login-footer {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 9px;
-
-  margin-top: 24px;
-  padding-top: 17px;
-
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
-
-  color: #82777d;
-
-  font-size: 9px;
+  margin-bottom: 18px;
+  font-family: var(--ca-font-display, "Outfit", sans-serif);
   font-weight: 800;
-  letter-spacing: 1.5px;
+  letter-spacing: 0.08em;
+  font-size: 0.95rem;
 }
 
-.admin-footer-divider {
-  color: #e3314e;
+.ca-login-mobile-brand img {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
 }
 
-.admin-bottom-text {
-  margin: 18px 0 0;
+.ca-login-heading {
+  margin-bottom: 22px;
+}
 
-  color: #62575c;
-
-  font-size: 9px;
+.ca-login-heading h1 {
+  margin: 14px 0 6px;
+  font-family: var(--ca-font-display, "Outfit", sans-serif);
+  font-size: 1.65rem;
   font-weight: 700;
-  letter-spacing: 2px;
-  text-align: center;
+  letter-spacing: -0.02em;
 }
 
-/* =========================================
-   ANIMATIONS
-========================================= */
-
-@keyframes adminSpin {
-  to {
-    transform: rotate(360deg);
-  }
+.ca-login-heading p {
+  margin: 0;
+  color: #a1a1aa;
+  font-size: 0.88rem;
 }
 
-@keyframes adminDotPulse {
-  0%, 100% {
-    opacity: 1;
-    box-shadow: 0 0 10px #ff304c;
-  }
-
-  50% {
-    opacity: 0.45;
-    box-shadow: 0 0 3px #ff304c;
-  }
+.ca-login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
-@keyframes adminCardAppear {
-  from {
-    opacity: 0;
-    transform: translateY(18px) scale(0.98);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+.ca-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
 }
 
-@keyframes adminErrorAppear {
-  from {
-    opacity: 0;
-    transform: translateY(-5px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.ca-field label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #d4d4d8;
 }
 
-/* =========================================
-   MOBILE RESPONSIVE
-========================================= */
-
-@media (max-width: 480px) {
-  .admin-auth-page {
-    padding: 22px 14px;
-  }
-
-  .admin-auth-card {
-    padding: 30px 21px 22px;
-    border-radius: 15px;
-  }
-
-  .admin-logo {
-    width: 59px;
-    height: 59px;
-    border-radius: 16px;
-  }
-
-  .admin-logo-icon {
-    font-size: 29px;
-  }
-
-  .admin-login-title {
-    font-size: 25px;
-  }
-
-  .admin-login-subtitle {
-    font-size: 10px;
-    letter-spacing: 2px;
-  }
-
-  .admin-login-form {
-    margin-top: 25px;
-    gap: 16px;
-  }
-
-  .admin-input-wrapper {
-    height: 48px;
-  }
-
-  .admin-login-button {
-    min-height: 49px;
-    font-size: 10px;
-  }
-
-  .admin-bottom-text {
-    font-size: 8px;
-    letter-spacing: 1.3px;
-  }
+.ca-password-field {
+  position: relative;
 }
 
-@media (max-width: 350px) {
-  .admin-auth-card {
-    padding: 27px 16px 20px;
-  }
-
-  .admin-login-title {
-    font-size: 22px;
-  }
-
-  .admin-access-badge {
-    font-size: 8px;
-  }
+.ca-password-field .ca-input {
+  padding-right: 44px;
 }
 
-/* REDUCE MOTION */
+.ca-password-eye {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: #a1a1aa;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
 
-@media (prefers-reduced-motion: reduce) {
-  .admin-auth-card,
-  .admin-live-dot,
-  .admin-button-spinner {
-    animation: none;
+.ca-password-eye:hover:not(:disabled) {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.ca-login-submit {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 4px;
+  font-size: 0.92rem;
+}
+
+.ca-login-footer {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: #71717a;
+}
+
+@media (max-width: 960px) {
+  .ca-login-layout {
+    grid-template-columns: 1fr;
   }
 
-  .admin-login-button,
-  .admin-input-wrapper {
-    transition: none;
+  .ca-login-hero {
+    display: none;
+  }
+
+  .ca-login-mobile-brand {
+    display: flex;
+  }
+
+  .ca-login-panel {
+    padding: 20px 14px;
   }
 }

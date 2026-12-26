@@ -1,5 +1,16 @@
-
 import { useState, useEffect, useCallback, useMemo } from "react";
+import CardStat from "../components/CardStat";
+import ConfirmModal from "../components/ConfirmModal";
+import {
+  IconClose,
+  IconRefresh,
+  IconSearch,
+  IconSwords,
+  IconTrophy,
+  IconUsers,
+} from "../components/Icons";
+import { useOnlineStatus } from "../utils/pwa";
+import { formatINR, formatIST, useDebounce } from "../utils/security";
 import "./TdmJoins.css";
 
 const API_URL = (
@@ -9,28 +20,28 @@ const API_URL = (
     : "https://deposit-and-join-tournament-server-5002.onrender.com"
 ).replace(/\/+$/, "");
 
+const PAGE_SIZE = 25;
+
 const TdmJoins = () => {
+  const isOnline = useOnlineStatus();
   const [joins, setJoins] = useState([]);
   const [rooms, setRooms] = useState({});
+  const [search, setSearch] = useState("");
+  const debouncedSearch = useDebounce(search, 200);
+  const [selectedTournamentId, setSelectedTournamentId] = useState("all");
+  const [page, setPage] = useState(1);
+
   const [loading, setLoading] = useState(true);
   const [savingTournamentId, setSavingTournamentId] = useState("");
   const [deletingId, setDeletingId] = useState("");
   const [message, setMessage] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(null);
 
-  const groupedFirstRowMap = useMemo(() => {
-    const firstMap = {};
-
-    joins.forEach((join) => {
-      const tournamentKey = String(join.tournament_id ?? "");
-
-      if (!(tournamentKey in firstMap)) {
-        firstMap[tournamentKey] = join.id;
-      }
-    });
-
-    return firstMap;
-  }, [joins]);
+  useEffect(() => {
+    if (!message) return undefined;
+    const timer = setTimeout(() => setMessage(null), 5000);
+    return () => clearTimeout(timer);
+  }, [message]);
 
   const showMessage = (type, text) => {
     setMessage({ type, text });
@@ -38,7 +49,6 @@ const TdmJoins = () => {
 
   const requestJson = async (url, options = {}) => {
     let response;
-
     try {
       response = await fetch(url, options);
     } catch {
@@ -48,7 +58,6 @@ const TdmJoins = () => {
     }
 
     let data = {};
-
     try {
       data = await response.json();
     } catch {
@@ -58,8 +67,8 @@ const TdmJoins = () => {
     if (!response.ok) {
       throw new Error(
         response.status >= 500
-          ? `The server encountered an error (HTTP ${response.status}). Please try again.`
-          : `The request could not be completed (HTTP ${response.status}). Please check the details and try again.`
+          ? `Server error (HTTP ${response.status}). Please try again.`
+          : `Request failed (HTTP ${response.status}). Please check the details.`
       );
     }
 
@@ -67,11 +76,16 @@ const TdmJoins = () => {
   };
 
   const fetchData = useCallback(async (showLoader = true) => {
+    if (navigator.onLine === false) {
+      if (showLoader) setLoading(false);
+      showMessage("error", "Offline mode — reconnect to load TDM & match joins.");
+      return;
+    }
+
     try {
       if (showLoader) setLoading(true);
 
       const data = await requestJson(`${API_URL}/api/admin/joins`);
-
       const joinsData = Array.isArray(data.tournamentJoins)
         ? data.tournamentJoins
         : [];
@@ -79,10 +93,8 @@ const TdmJoins = () => {
       setJoins(joinsData);
 
       const roomMap = {};
-
       joinsData.forEach((join) => {
         const tournamentKey = String(join.tournament_id ?? "");
-
         if (!(tournamentKey in roomMap)) {
           roomMap[tournamentKey] = {
             roomId: join.room_id || "",
@@ -93,13 +105,7 @@ const TdmJoins = () => {
 
       setRooms(roomMap);
     } catch (error) {
-      console.error("Fetch admin joins error:", error);
-
-      showMessage(
-        "error",
-        error.message || "Unable to load tournament joins."
-      );
-
+      showMessage("error", error.message || "Unable to load tournament joins.");
       setJoins([]);
     } finally {
       if (showLoader) setLoading(false);
@@ -110,9 +116,62 @@ const TdmJoins = () => {
     fetchData(true);
   }, [fetchData]);
 
+  const groupedFirstRowMap = useMemo(() => {
+    const firstMap = {};
+    joins.forEach((join) => {
+      const tournamentKey = String(join.tournament_id ?? "");
+      if (!(tournamentKey in firstMap)) {
+        firstMap[tournamentKey] = join.id;
+      }
+    });
+    return firstMap;
+  }, [joins]);
+
+  const tournamentOptions = useMemo(() => {
+    const map = new Map();
+    joins.forEach((join) => {
+      const tid = String(join.tournament_id ?? "");
+      if (tid && !map.has(tid)) {
+        map.set(tid, join.tournament_name || tid);
+      }
+    });
+    return Array.from(map.entries());
+  }, [joins]);
+
+  const filteredJoins = useMemo(() => {
+    const q = debouncedSearch.trim().toLowerCase();
+    return joins.filter((join) => {
+      if (
+        selectedTournamentId !== "all" &&
+        String(join.tournament_id ?? "") !== selectedTournamentId
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        String(join.player_name || "").toLowerCase().includes(q) ||
+        String(join.bgmi_id || "").toLowerCase().includes(q) ||
+        String(join.profile_name || "").toLowerCase().includes(q) ||
+        String(join.profile_id || "").toLowerCase().includes(q) ||
+        String(join.tournament_name || "").toLowerCase().includes(q) ||
+        String(join.tournament_id || "").toLowerCase().includes(q)
+      );
+    });
+  }, [joins, debouncedSearch, selectedTournamentId]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, selectedTournamentId]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredJoins.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paginatedJoins = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredJoins.slice(start, start + PAGE_SIZE);
+  }, [filteredJoins, safePage]);
+
   const updateRoomField = (tournamentId, field, value) => {
     const key = String(tournamentId);
-
     setRooms((previous) => ({
       ...previous,
       [key]: {
@@ -124,12 +183,13 @@ const TdmJoins = () => {
   };
 
   const saveRoom = async (tournamentId) => {
-    const key = String(tournamentId);
+    if (!isOnline) {
+      showMessage("error", "Offline mode — connect to save room details.");
+      return;
+    }
 
-    const roomData = rooms[key] || {
-      roomId: "",
-      roomPassword: "",
-    };
+    const key = String(tournamentId);
+    const roomData = rooms[key] || { roomId: "", roomPassword: "" };
 
     if (!roomData.roomId.trim() && !roomData.roomPassword.trim()) {
       showMessage(
@@ -147,9 +207,7 @@ const TdmJoins = () => {
         `${API_URL}/api/admin/set-room-by-tournament`,
         {
           method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-          },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             tournamentId,
             roomId: roomData.roomId.trim(),
@@ -169,18 +227,18 @@ const TdmJoins = () => {
 
       await fetchData(false);
     } catch (error) {
-      console.error("Save room error:", error);
-
-      showMessage(
-        "error",
-        error.message || "Unable to save room details."
-      );
+      showMessage("error", error.message || "Unable to save room details.");
     } finally {
       setSavingTournamentId("");
     }
   };
 
   const clearRoom = async (tournamentId) => {
+    if (!isOnline) {
+      showMessage("error", "Offline mode — connect to clear room details.");
+      return;
+    }
+
     const key = String(tournamentId);
 
     try {
@@ -189,9 +247,7 @@ const TdmJoins = () => {
 
       await requestJson(`${API_URL}/api/admin/set-room-by-tournament`, {
         method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           tournamentId,
           roomId: "",
@@ -200,31 +256,16 @@ const TdmJoins = () => {
       });
 
       showMessage("success", "Room details cleared successfully.");
-
       await fetchData(false);
     } catch (error) {
-      console.error("Clear room error:", error);
-
-      showMessage(
-        "error",
-        error.message || "Unable to clear room details."
-      );
+      showMessage("error", error.message || "Unable to clear room details.");
     } finally {
       setSavingTournamentId("");
     }
   };
 
-  const askDeleteUser = (join) => {
-    setConfirmDelete({
-      id: join.id,
-      playerName:
-        join.player_name || join.profile_name || "this player",
-    });
-  };
-
   const deleteUser = async () => {
-    if (!confirmDelete?.id) return;
-
+    if (!confirmDelete?.id || !isOnline) return;
     const id = confirmDelete.id;
 
     try {
@@ -234,24 +275,13 @@ const TdmJoins = () => {
 
       await requestJson(
         `${API_URL}/api/admin/tournament/${encodeURIComponent(id)}`,
-        {
-          method: "DELETE",
-        }
+        { method: "DELETE" }
       );
 
-      showMessage(
-        "success",
-        "Tournament join record deleted successfully."
-      );
-
+      showMessage("success", "Tournament join record deleted successfully.");
       await fetchData(false);
     } catch (error) {
-      console.error("Delete user error:", error);
-
-      showMessage(
-        "error",
-        error.message || "Unable to delete this join record."
-      );
+      showMessage("error", error.message || "Unable to delete join record.");
     } finally {
       setDeletingId("");
     }
@@ -260,188 +290,208 @@ const TdmJoins = () => {
   const totalPlayers = joins.length;
   const totalTournaments = Object.keys(groupedFirstRowMap).length;
 
-  if (loading) {
-    return (
-      <main className="tdm-joins-page">
-        <div className="tdm-joins-loading">
-          <span className="tdm-joins-spinner" />
-          <h2>Loading Tournament Joins</h2>
-          <p>Please wait while the data is being loaded.</p>
-        </div>
-      </main>
-    );
-  }
-
   return (
-    <main className="tdm-joins-page">
-      <div className="tdm-joins-container">
-        <header className="tdm-joins-header">
-          <div>
-            <span className="tdm-joins-eyebrow">
-              BGMI ESPORTS ADMIN PANEL
-            </span>
+    <div className="page ca-tdm-page">
+      {message && (
+        <div
+          className={`ca-toast ${
+            message.type === "error" ? "ca-toast--error" : "ca-toast--success"
+          }`}
+          role={message.type === "error" ? "alert" : "status"}
+        >
+          {message.text}
+        </div>
+      )}
 
-            <h1>
-              TOURNAMENT <span>JOINS</span>
-            </h1>
+      <div className="page-header">
+        <div>
+          <h2 className="page-title">TDM &amp; Match Joins</h2>
+          <p className="page-subtitle">
+            Inspect registered player entries and configure room credentials per tournament.
+          </p>
+        </div>
 
-            <p>
-              Manage registered players and tournament room credentials.
-            </p>
-          </div>
+        <button
+          type="button"
+          className="btn-refresh"
+          onClick={() => fetchData(true)}
+          disabled={
+            loading ||
+            Boolean(savingTournamentId) ||
+            Boolean(deletingId) ||
+            !isOnline
+          }
+        >
+          <IconRefresh size={15} />
+          <span>{loading ? "Loading..." : "Refresh"}</span>
+        </button>
+      </div>
 
-          <button
-            type="button"
-            className="tdm-refresh-btn"
-            onClick={() => fetchData(true)}
-            disabled={
-              loading ||
-              Boolean(savingTournamentId) ||
-              Boolean(deletingId)
-            }
-          >
-            ↻ Refresh Data
-          </button>
-        </header>
+      <div className="stat-grid">
+        <CardStat
+          label="Joined Players"
+          value={totalPlayers}
+          subtitle="Total join registrations"
+          accent="crimson"
+          icon={IconUsers}
+        />
+        <CardStat
+          label="Tournaments"
+          value={totalTournaments}
+          subtitle="Distinct active matches"
+          accent="amber"
+          icon={IconSwords}
+        />
+        <CardStat
+          label="Matching Filter"
+          value={filteredJoins.length}
+          subtitle={`Page ${safePage} of ${totalPages}`}
+          accent="green"
+          icon={IconTrophy}
+        />
+      </div>
 
-        <section className="tdm-joins-stats">
-          <article className="tdm-stat-card">
-            <span className="tdm-stat-label">
-              Total Joined Players
-            </span>
-            <strong>{totalPlayers}</strong>
-          </article>
-
-          <article className="tdm-stat-card">
-            <span className="tdm-stat-label">
-              Total Tournaments
-            </span>
-            <strong>{totalTournaments}</strong>
-          </article>
-        </section>
-
-        {message && (
-          <div
-            className={`tdm-admin-message ${message.type}`}
-            role={message.type === "error" ? "alert" : "status"}
-          >
-            <span>{message.text}</span>
-
+      <div className="ca-toolbar">
+        <div className="ca-search-box">
+          <span className="ca-search-icon">
+            <IconSearch size={16} />
+          </span>
+          <input
+            type="search"
+            className="ca-search-input"
+            placeholder="Search player, BGMI ID, profile ID, or match..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search tournament joins"
+          />
+          {search && (
             <button
               type="button"
-              onClick={() => setMessage(null)}
-              aria-label="Dismiss message"
+              className="ca-search-clear"
+              onClick={() => setSearch("")}
+              aria-label="Clear search"
             >
-              ×
+              <IconClose size={14} />
             </button>
-          </div>
-        )}
+          )}
+        </div>
 
-        <section className="tdm-table-card">
-          <div className="tdm-table-heading">
-            <div>
-              <h2>Player Registrations</h2>
-              <p>
-                Room credentials are managed once per tournament.
-              </p>
-            </div>
+        <select
+          className="ca-select ca-tdm-filter-select"
+          value={selectedTournamentId}
+          onChange={(e) => setSelectedTournamentId(e.target.value)}
+          aria-label="Filter by tournament"
+        >
+          <option value="all">All Tournaments ({totalTournaments})</option>
+          {tournamentOptions.map(([tid, name]) => (
+            <option key={tid} value={tid}>
+              {name} ({tid})
+            </option>
+          ))}
+        </select>
+      </div>
 
-            <span className="tdm-record-count">
-              {joins.length} Records
-            </span>
-          </div>
-
-          <div className="tdm-table-wrap">
-            <table className="tdm-data-table">
-              <thead>
+      {loading ? (
+        <div className="ca-panel">
+          <div className="ca-skeleton ca-skeleton-row" />
+          <div className="ca-skeleton ca-skeleton-row" />
+          <div className="ca-skeleton ca-skeleton-row" />
+        </div>
+      ) : (
+        <div className="table-container">
+          <table className="data-table ca-tdm-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Profile</th>
+                <th>Tournament</th>
+                <th>Player / BGMI ID</th>
+                <th>Entry / Prize</th>
+                <th>Mode / Map</th>
+                <th>Room ID</th>
+                <th>Room Password</th>
+                <th>Joined (IST)</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {paginatedJoins.length === 0 ? (
                 <tr>
-                  <th>#</th>
-                  <th>Profile Name</th>
-                  <th>Profile ID</th>
-                  <th>Tournament ID</th>
-                  <th>Tournament Name</th>
-                  <th>Player Name</th>
-                  <th>Player ID</th>
-                  <th>Entry Fee</th>
-                  <th>Prize Pool</th>
-                  <th>Mode</th>
-                  <th>Map</th>
-                  <th>Team Type</th>
-                  <th>Per Kill</th>
-                  <th>Room ID</th>
-                  <th>Room Password</th>
-                  <th>Joined At</th>
-                  <th>Save</th>
-                  <th>Clear</th>
-                  <th>Delete</th>
+                  <td colSpan="10">
+                    <div className="ca-empty-state">
+                      <h4>No Tournament Joins Found</h4>
+                      <p>
+                        {search || selectedTournamentId !== "all"
+                          ? "Try clearing your search or tournament filter."
+                          : "Player match registrations will appear here."}
+                      </p>
+                    </div>
+                  </td>
                 </tr>
-              </thead>
-
-              <tbody>
-                {joins.map((join, index) => {
-                  const tournamentKey = String(
-                    join.tournament_id ?? ""
-                  );
-
+              ) : (
+                paginatedJoins.map((join, index) => {
+                  const tournamentKey = String(join.tournament_id ?? "");
                   const isPrimaryRow =
                     groupedFirstRowMap[tournamentKey] === join.id;
-
-                  const isSaving =
-                    savingTournamentId === tournamentKey;
-
-                  const isDeleting =
-                    deletingId === String(join.id);
+                  const isSaving = savingTournamentId === tournamentKey;
+                  const isDeleting = deletingId === String(join.id);
+                  const rowIndex = (safePage - 1) * PAGE_SIZE + index + 1;
 
                   return (
                     <tr key={join.id}>
-                      <td>{index + 1}</td>
-
-                      <td>{join.profile_name || "N/A"}</td>
-                      <td>{join.profile_id || "N/A"}</td>
-                      <td>{join.tournament_id || "N/A"}</td>
-
-                      <td className="tdm-tournament-name">
-                        {join.tournament_name || "N/A"}
-                      </td>
-
-                      <td>{join.player_name || "N/A"}</td>
-                      <td>{join.bgmi_id || "N/A"}</td>
+                      <td className="mono tabular-nums">{rowIndex}</td>
 
                       <td>
-                        ₹
-                        {Number(join.entry_fee || 0).toLocaleString(
-                          "en-IN"
-                        )}
+                        <div className="ca-tdm-stack">
+                          <strong>{join.profile_name || "N/A"}</strong>
+                          <small className="mono">
+                            {join.profile_id || "N/A"}
+                          </small>
+                        </div>
                       </td>
 
                       <td>
-                        ₹
-                        {Number(join.prize_pool || 0).toLocaleString(
-                          "en-IN"
-                        )}
-                      </td>
-
-                      <td>{join.mode || "Battle Royal"}</td>
-                      <td>{join.map || "N/A"}</td>
-
-                      <td className="tdm-capitalize">
-                        {join.team_type || "N/A"}
+                        <div className="ca-tdm-stack">
+                          <strong>{join.tournament_name || "N/A"}</strong>
+                          <small className="mono ca-tdm-id">
+                            {join.tournament_id || "N/A"}
+                          </small>
+                        </div>
                       </td>
 
                       <td>
-                        {join.per_kill !== null &&
-                        join.per_kill !== undefined
-                          ? `₹${join.per_kill}`
-                          : "N/A"}
+                        <div className="ca-tdm-stack">
+                          <strong>{join.player_name || "N/A"}</strong>
+                          <small className="mono">{join.bgmi_id || "N/A"}</small>
+                        </div>
+                      </td>
+
+                      <td className="tabular-nums">
+                        <div className="ca-tdm-stack">
+                          <strong>{formatINR(join.entry_fee || 0)}</strong>
+                          <small>
+                            Prize: {formatINR(join.prize_pool || 0)} · Kill:{" "}
+                            {join.per_kill !== null && join.per_kill !== undefined
+                              ? formatINR(join.per_kill)
+                              : "N/A"}
+                          </small>
+                        </div>
+                      </td>
+
+                      <td>
+                        <div className="ca-tdm-stack">
+                          <span>{join.mode || "Battle Royal"}</span>
+                          <small>
+                            {join.map || "N/A"} · {join.team_type || "N/A"}
+                          </small>
+                        </div>
                       </td>
 
                       <td>
                         <input
-                          className="tdm-room-input"
+                          className="ca-input ca-tdm-room-input mono"
                           type="text"
-                          value={
-                            rooms[tournamentKey]?.roomId || ""
-                          }
+                          value={rooms[tournamentKey]?.roomId || ""}
                           onChange={(event) =>
                             updateRoomField(
                               join.tournament_id,
@@ -453,18 +503,17 @@ const TdmJoins = () => {
                           aria-label={`Room ID for tournament ${tournamentKey}`}
                           disabled={
                             !isPrimaryRow ||
-                            Boolean(savingTournamentId)
+                            Boolean(savingTournamentId) ||
+                            !isOnline
                           }
                         />
                       </td>
 
                       <td>
                         <input
-                          className="tdm-room-input"
+                          className="ca-input ca-tdm-room-input mono"
                           type="text"
-                          value={
-                            rooms[tournamentKey]?.roomPassword || ""
-                          }
+                          value={rooms[tournamentKey]?.roomPassword || ""}
                           onChange={(event) =>
                             updateRoomField(
                               join.tournament_id,
@@ -476,160 +525,118 @@ const TdmJoins = () => {
                           aria-label={`Room password for tournament ${tournamentKey}`}
                           disabled={
                             !isPrimaryRow ||
-                            Boolean(savingTournamentId)
+                            Boolean(savingTournamentId) ||
+                            !isOnline
                           }
                         />
                       </td>
 
-                      <td>
-                        {join.joined_at
-                          ? new Date(
-                              join.joined_at
-                            ).toLocaleString("en-IN")
-                          : "N/A"}
+                      <td className="tabular-nums">
+                        {join.joined_at ? formatIST(join.joined_at) : "N/A"}
                       </td>
 
                       <td>
-                        <button
-                          type="button"
-                          className="tdm-action-btn save"
-                          onClick={() =>
-                            saveRoom(join.tournament_id)
-                          }
-                          disabled={
-                            !isPrimaryRow ||
-                            Boolean(savingTournamentId)
-                          }
-                          title={
-                            isPrimaryRow
-                              ? "Save room details"
-                              : "Use the first row for this tournament"
-                          }
-                        >
-                          {isSaving ? "..." : "Save"}
-                        </button>
-                      </td>
+                        <div className="ca-tdm-actions">
+                          <button
+                            type="button"
+                            className="btn-success ca-tdm-sm-btn"
+                            onClick={() => saveRoom(join.tournament_id)}
+                            disabled={
+                              !isPrimaryRow ||
+                              Boolean(savingTournamentId) ||
+                              !isOnline
+                            }
+                            title={
+                              isPrimaryRow
+                                ? "Save room details"
+                                : "Edit room in first row for this tournament"
+                            }
+                          >
+                            {isSaving ? "..." : "Save"}
+                          </button>
 
-                      <td>
-                        <button
-                          type="button"
-                          className="tdm-action-btn clear"
-                          onClick={() =>
-                            clearRoom(join.tournament_id)
-                          }
-                          disabled={
-                            !isPrimaryRow ||
-                            Boolean(savingTournamentId)
-                          }
-                          title={
-                            isPrimaryRow
-                              ? "Clear room details"
-                              : "Use the first row for this tournament"
-                          }
-                        >
-                          {isSaving ? "..." : "Clear"}
-                        </button>
-                      </td>
+                          <button
+                            type="button"
+                            className="btn-secondary ca-tdm-sm-btn"
+                            onClick={() => clearRoom(join.tournament_id)}
+                            disabled={
+                              !isPrimaryRow ||
+                              Boolean(savingTournamentId) ||
+                              !isOnline
+                            }
+                            title={
+                              isPrimaryRow
+                                ? "Clear room details"
+                                : "Edit room in first row for this tournament"
+                            }
+                          >
+                            {isSaving ? "..." : "Clear"}
+                          </button>
 
-                      <td>
-                        <button
-                          type="button"
-                          className="tdm-action-btn delete"
-                          onClick={() => askDeleteUser(join)}
-                          disabled={Boolean(deletingId)}
-                          title="Delete join record"
-                        >
-                          {isDeleting ? "..." : "Delete"}
-                        </button>
+                          <button
+                            type="button"
+                            className="btn-danger ca-tdm-sm-btn"
+                            onClick={() =>
+                              setConfirmDelete({
+                                id: join.id,
+                                playerName:
+                                  join.player_name ||
+                                  join.profile_name ||
+                                  "this player",
+                              })
+                            }
+                            disabled={Boolean(deletingId) || !isOnline}
+                          >
+                            {isDeleting ? "..." : "Delete"}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
-                })}
-
-                {joins.length === 0 && (
-                  <tr>
-                    <td className="tdm-no-data" colSpan={19}>
-                      <span>📭</span>
-                      <strong>No tournament joins found</strong>
-                      <small>
-                        Player registrations will appear here.
-                      </small>
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <details className="tdm-debug-panel">
-          <summary>Debug Information</summary>
-
-          <pre>
-            {JSON.stringify(
-              {
-                totalJoins: joins.length,
-                totalTournaments,
-                roomsCount: Object.keys(rooms).length,
-                sampleData: joins[0] || "No data",
-              },
-              null,
-              2
-            )}
-          </pre>
-        </details>
-      </div>
-
-      {confirmDelete && (
-        <div
-          className="tdm-modal-backdrop"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
-              setConfirmDelete(null);
-            }
-          }}
-        >
-          <section
-            className="tdm-confirm-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="tdm-confirm-title"
-          >
-            <div className="tdm-confirm-icon">!</div>
-
-            <h2 id="tdm-confirm-title">
-              Delete Join Record?
-            </h2>
-
-            <p>
-              Are you sure you want to delete the join record for{" "}
-              <strong>{confirmDelete.playerName}</strong>? This action
-              cannot be undone.
-            </p>
-
-            <div className="tdm-confirm-actions">
-              <button
-                type="button"
-                className="tdm-cancel-btn"
-                onClick={() => setConfirmDelete(null)}
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                className="tdm-confirm-delete-btn"
-                onClick={deleteUser}
-                disabled={Boolean(deletingId)}
-              >
-                {deletingId ? "Deleting..." : "Yes, Delete"}
-              </button>
-            </div>
-          </section>
+                })
+              )}
+            </tbody>
+          </table>
         </div>
       )}
-    </main>
+
+      {filteredJoins.length > PAGE_SIZE && (
+        <div className="ca-pagination">
+          <span className="tabular-nums">
+            Page {safePage} of {totalPages} ({filteredJoins.length} records)
+          </span>
+          <div className="ca-pagination-controls">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={safePage <= 1}
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={safePage >= totalPages}
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      )}
+
+      <ConfirmModal
+        open={Boolean(confirmDelete)}
+        title="Delete Join Record?"
+        message={`Are you sure you want to remove the join record for ${confirmDelete?.playerName}? This action cannot be undone.`}
+        confirmLabel="Yes, Delete"
+        variant="danger"
+        loading={Boolean(deletingId)}
+        onConfirm={deleteUser}
+        onCancel={() => setConfirmDelete(null)}
+      />
+    </div>
   );
 };
 

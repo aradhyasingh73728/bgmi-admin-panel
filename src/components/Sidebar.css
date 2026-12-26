@@ -1,117 +1,94 @@
-
-/* =========================================
-   BGMI ESPORTS - PREMIUM SIDEBAR
-   FIXED TEXT OVERFLOW + RESPONSIVE LAYOUT
-========================================= */
+/* CRIMSON ARENA — SIDEBAR NAVIGATION */
 
 .sidebar {
-  width: 283px;
-  min-width: 283px;
-  max-width: 283px;
+  width: var(--ca-sidebar-width, 268px);
   height: 100vh;
-
+  height: 100dvh;
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
   display: flex;
   flex-direction: column;
-
-  position: relative;
-  z-index: 100;
-
+  background: #0d0d0f;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
   overflow: hidden;
-  box-sizing: border-box;
-
-  background: linear-gradient(
-    180deg,
-    #080d1b 0%,
-    #050918 55%,
-    #080d19 100%
-  );
-
-  border-right: 1px solid rgba(0, 230, 118, 0.12);
-
-  box-shadow: 8px 0 30px rgba(0, 0, 0, 0.25);
-
-  font-family: "Inter", "Segoe UI", sans-serif;
 }
-
-/* =========================================
-   SIDEBAR LOGO
-========================================= */
 
 .sidebar-logo {
-  width: 100%;
-  min-height: 112px;
-  flex-shrink: 0;
-
   display: flex;
   align-items: center;
-  justify-content: center;
-
-  padding: 20px 15px;
-
-  position: relative;
-  box-sizing: border-box;
-
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
 }
 
-.sidebar-logo::after {
-  content: "";
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
 
-  position: absolute;
-  bottom: -1px;
-  left: 25%;
+.sidebar-brand-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid rgba(243, 38, 54, 0.38);
+  flex-shrink: 0;
+}
 
-  width: 50%;
-  height: 2px;
-
-  background: linear-gradient(
-    90deg,
-    transparent,
-    #00e676,
-    transparent
-  );
-
-  box-shadow: 0 0 12px rgba(0, 230, 118, 0.6);
+.sidebar-brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .logo-main {
-  color: #00e676;
-
-  font-size: 25px;
-  font-weight: 900;
-  letter-spacing: 4px;
-
-  text-align: center;
-
-  text-shadow: 0 0 18px rgba(0, 230, 118, 0.25);
+  font-family: var(--ca-font-display, "Outfit", sans-serif);
+  font-size: 0.96rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  line-height: 1.15;
+  white-space: nowrap;
 }
 
-/* =========================================
-   SIDEBAR NAVIGATION
-========================================= */
+.logo-sub {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #f32636;
+  margin-top: 2px;
+}
+
+.sidebar-close-btn {
+  display: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #171719;
+  color: #ffffff;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
 
 .sidebar-nav {
-  width: 100%;
-  min-height: 0;
   flex: 1;
-
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 14px 12px 24px;
   display: flex;
   flex-direction: column;
-  align-items: stretch;
-
-  gap: 7px;
-
-  padding: 24px 16px 25px;
-
-  overflow-x: hidden;
-  overflow-y: auto;
-
-  box-sizing: border-box;
+  gap: 18px;
 }
-
-/* =========================================
-   NAVIGATION SCROLLBAR
-========================================= */
 
 .sidebar-nav::-webkit-scrollbar {
   width: 5px;
@@ -122,202 +99,87 @@
 }
 
 .sidebar-nav::-webkit-scrollbar-thumb {
-  background: rgba(0, 230, 118, 0.25);
-  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
 }
 
-.sidebar-nav::-webkit-scrollbar-thumb:hover {
-  background: #00e676;
+.sidebar-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
-/* =========================================
-   NAVIGATION BUTTONS
-========================================= */
+.sidebar-group-label {
+  padding: 0 10px 6px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #71717a;
+}
 
 .sidebar-nav .nav-item {
-  width: 100%;
-
-  /* IMPORTANT: Long text ke liye automatic height */
-  height: auto !important;
-  min-height: 49px;
-  max-height: none;
-
-  flex: 0 0 auto;
-
   display: flex;
   align-items: center;
-
-  padding: 12px 13px;
-
-  box-sizing: border-box;
-
-  color: #aab5c5;
-
-  background: transparent;
-
-  border: 1px solid transparent;
+  gap: 11px;
+  min-height: 42px;
+  padding: 9px 12px;
   border-radius: 10px;
-
+  border: 1px solid transparent;
+  color: #a1a1aa;
   text-decoration: none;
-
-  font-size: 13.5px;
-  font-weight: 600;
-
-  line-height: 1.45;
-
-  /* TEXT OVERFLOW FIX */
-  white-space: normal;
-  overflow-wrap: break-word;
-  word-break: normal;
-
-  overflow: visible;
-
-  transition:
-    background 0.25s ease,
-    color 0.25s ease,
-    border-color 0.25s ease,
-    transform 0.25s ease,
-    box-shadow 0.25s ease;
+  font-size: 0.86rem;
+  font-weight: 500;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
 }
 
-/* =========================================
-   HOVER EFFECT
-========================================= */
+.nav-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  flex-shrink: 0;
+}
+
+.nav-item-label {
+  min-width: 0;
+  line-height: 1.3;
+}
 
 .sidebar-nav .nav-item:hover {
+  background: rgba(255, 255, 255, 0.05);
   color: #ffffff;
-
-  background: rgba(0, 230, 118, 0.08);
-
-  border-color: rgba(0, 230, 118, 0.18);
-
-  transform: translateX(3px);
 }
-
-/* =========================================
-   ACTIVE NAVIGATION BUTTON
-========================================= */
 
 .sidebar-nav .nav-item.active {
-  color: #00f58a;
-
-  background: linear-gradient(
-    90deg,
-    rgba(0, 230, 118, 0.19),
-    rgba(0, 230, 118, 0.055)
-  );
-
-  border-color: rgba(0, 230, 118, 0.38);
-
-  box-shadow:
-    inset 3px 0 0 #00e676,
-    0 3px 14px rgba(0, 230, 118, 0.08);
-
-  font-weight: 750;
-}
-
-/* ACTIVE HOVER */
-
-.sidebar-nav .nav-item.active:hover {
+  background: rgba(243, 38, 54, 0.14);
+  border-color: rgba(243, 38, 54, 0.36);
   color: #ffffff;
-
-  background: rgba(0, 230, 118, 0.17);
-
-  border-color: rgba(0, 230, 118, 0.5);
+  font-weight: 600;
 }
 
-/* =========================================
-   FOCUS ACCESSIBILITY
-========================================= */
+.sidebar-nav .nav-item.active .nav-item-icon {
+  color: #f32636;
+}
 
 .sidebar-nav .nav-item:focus-visible {
-  outline: 2px solid #00e676;
-  outline-offset: 3px;
+  outline: 2px solid #f32636;
+  outline-offset: 2px;
 }
 
-/* =========================================
-   TABLET RESPONSIVE
-========================================= */
-
-@media (max-width: 1000px) {
+@media (max-width: 960px) {
   .sidebar {
-    width: 250px;
-    min-width: 250px;
-    max-width: 250px;
+    transform: translateX(-100%);
+    width: 280px;
+    max-width: 85vw;
+    box-shadow: 16px 0 40px rgba(0, 0, 0, 0.65);
   }
 
-  .sidebar-logo {
-    min-height: 95px;
+  .sidebar.sidebar--open {
+    transform: translateX(0);
   }
 
-  .logo-main {
-    font-size: 22px;
-  }
-
-  .sidebar-nav {
-    padding: 20px 13px;
-    gap: 6px;
-  }
-
-  .sidebar-nav .nav-item {
-    min-height: 47px;
-    padding: 11px 12px;
-    font-size: 13px;
-  }
-}
-
-/* =========================================
-   MOBILE RESPONSIVE
-========================================= */
-
-@media (max-width: 650px) {
-  .sidebar {
-    width: 235px;
-    min-width: 235px;
-    max-width: 235px;
-  }
-
-  .sidebar-logo {
-    min-height: 82px;
-    padding: 15px;
-  }
-
-  .logo-main {
-    font-size: 21px;
-    letter-spacing: 3px;
-  }
-
-  .sidebar-nav {
-    padding: 16px 11px 20px;
-    gap: 6px;
-  }
-
-  .sidebar-nav .nav-item {
-    min-height: 45px;
-    padding: 10px 11px;
-    font-size: 12.5px;
-    line-height: 1.45;
-  }
-}
-
-/* =========================================
-   SMALL MOBILE
-========================================= */
-
-@media (max-width: 380px) {
-  .sidebar {
-    width: 220px;
-    min-width: 220px;
-    max-width: 220px;
-  }
-
-  .sidebar-nav {
-    padding: 14px 9px;
-    gap: 5px;
-  }
-
-  .sidebar-nav .nav-item {
-    padding: 10px;
-    font-size: 12px;
+  .sidebar-close-btn {
+    display: inline-flex;
   }
 }

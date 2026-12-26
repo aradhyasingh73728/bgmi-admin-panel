@@ -1,26 +1,35 @@
 import React, {
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-
+import { Link, useNavigate } from "react-router-dom";
+import CardStat from "../components/CardStat";
+import ConfirmModal from "../components/ConfirmModal";
+import {
+  IconAlert,
+  IconClock,
+  IconClose,
+  IconKey,
+  IconMedal,
+  IconRefresh,
+  IconSearch,
+  IconTrophy,
+  IconUsers,
+} from "../components/Icons";
+import {
+  getAdminToken,
+  getTournamentApiBase,
+  logoutAdmin,
+  onAdminLogout,
+} from "../utils/auth";
+import { useOnlineStatus } from "../utils/pwa";
+import { formatINR, isSafeHttpUrl, useDebounce } from "../utils/security";
 import "./TournamentManagement.css";
 
-// ==================================================
-// API CONFIGURATION (Vite)
-// ==================================================
-
-const API_BASE = (
-  import.meta.env.VITE_TOURNAMENT_API_URL ||
-  (import.meta.env.DEV
-    ? "http://localhost:5005"
-    : "https://create-tournament-server-5005.onrender.com")
-).replace(/\/+$/, "");
-
-const LOGIN_PATH = "/admin-login";
+const API_BASE = getTournamentApiBase();
 
 const STATUSES = ["Draft", "Upcoming", "Live", "Cancelled"];
 
@@ -33,32 +42,26 @@ const TDM_MODES = [
 ];
 
 const TDM_MAPS = [
-  "Warehouse", "Hangar", "Ruins",
-  "Library", "Santorini", "Town",
+  "Warehouse",
+  "Hangar",
+  "Ruins",
+  "Library",
+  "Santorini",
+  "Town",
 ];
 
-const CLASSIC_MAPS = [
-  "Erangel", "Livik", "Miramar", "Sanhok", "Vikendi",
-];
+const CLASSIC_MAPS = ["Erangel", "Livik", "Miramar", "Sanhok", "Vikendi"];
 
-// Table me ek baar me kitni rows render hon (baaki "Show more" se).
-// History bahut badi ho sakti hai, sab render karne se page bhaari hota hai.
-const PAGE_SIZE = 50;
-
-// Server (free hosting) so jaye to first load slow hota hai,
-// itne ms baad "server jag raha hai" message dikhate hain.
+const PAGE_SIZE = 25;
 const SLOW_LOAD_MS = 4000;
 
-/*
-  Sirf memory me cache (page se bahar jaake wapas aane par list turant
-  dikhe, background me fresh data aata rahe). localStorage me nahi.
-*/
 let cachedTournaments = null;
 let cachedDailyRules = null;
 
-// ==================================================
-// HELPERS
-// ==================================================
+onAdminLogout(() => {
+  cachedTournaments = null;
+  cachedDailyRules = null;
+});
 
 const getTodayDate = () =>
   new Intl.DateTimeFormat("en-CA", {
@@ -68,10 +71,6 @@ const getTodayDate = () =>
     day: "2-digit",
   }).format(new Date());
 
-const money = (value) =>
-  `₹${Number(value || 0).toLocaleString("en-IN")}`;
-
-// Crypto based random ID (fewer collisions than Math.random)
 const makeId = () => {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const bytes = new Uint8Array(5);
@@ -79,8 +78,7 @@ const makeId = () => {
   return `BG${Array.from(bytes, (b) => chars[b % chars.length]).join("")}`;
 };
 
-const getTimeInput = (value) =>
-  value ? String(value).slice(0, 5) : "";
+const getTimeInput = (value) => (value ? String(value).slice(0, 5) : "");
 
 const getVisibilityLabel = (tournament) => {
   if (tournament.is_hidden) return "Hidden";
@@ -113,57 +111,57 @@ const EMPTY_FORM = {
   status: "Draft",
 };
 
-// ==================================================
-// MAIN COMPONENT
-// ==================================================
-
 const TournamentManagement = () => {
-  // Cache ho to turant dikhao
+  const navigate = useNavigate();
+  const isOnline = useOnlineStatus();
+
   const [tournaments, setTournaments] = useState(
     () => cachedTournaments || []
   );
-
-  // loading = pehli baar data aa raha hai aur dikhane ko kuch nahi
   const [loading, setLoading] = useState(() => cachedTournaments === null);
-
-  // refreshing = Refresh button / background reload
   const [refreshing, setRefreshing] = useState(false);
   const [slowLoad, setSlowLoad] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [actionId, setActionId] = useState("");
 
-  const [dailyRules, setDailyRules] = useState(
-    () => cachedDailyRules || {}
-  );
+  const [dailyRules, setDailyRules] = useState(() => cachedDailyRules || {});
   const [dailyActionId, setDailyActionId] = useState("");
 
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const [toast, setToast] = useState(null);
 
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebounce(search, 200);
   const [filterStatus, setFilterStatus] = useState("All");
   const [filterType, setFilterType] = useState("All");
 
   const [activeSection, setActiveSection] = useState("today");
   const [today, setToday] = useState(getTodayDate());
-
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState("");
-
   const [form, setForm] = useState({
     ...EMPTY_FORM,
     date: getTodayDate(),
   });
 
-  // Search typing ke time table baar-baar poora re-render na ho
-  const deferredSearch = useDeferredValue(search);
-
-  // Custom confirm dialog (replaces the browser's native confirm)
   const [confirmState, setConfirmState] = useState(null);
   const confirmResolver = useRef(null);
+  const loadRequestRef = useRef(0);
+  const hasLoadedTournamentsRef = useRef(cachedTournaments !== null);
+  const hasLoadedDailyRef = useRef(cachedDailyRules !== null);
+
+  const notify = useCallback((type, text) => {
+    setToast({ type, text, id: Date.now() });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timer = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   const askConfirm = useCallback(
     (options) =>
@@ -181,34 +179,12 @@ const TournamentManagement = () => {
   }, []);
 
   useEffect(() => {
-    if (!confirmState) return;
-
-    const onKeyDown = (event) => {
-      if (event.key === "Escape") closeConfirm(false);
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [confirmState, closeConfirm]);
-
-  // Latest-request guard (prevents stale responses from overwriting new data)
-  const loadRequestRef = useRef(0);
-
-  // Cache tab hi update hoga jab server se kam se kam ek baar data aa chuka ho
-  const hasLoadedTournamentsRef = useRef(cachedTournaments !== null);
-  const hasLoadedDailyRef = useRef(cachedDailyRules !== null);
-
-  useEffect(() => {
     if (hasLoadedTournamentsRef.current) cachedTournaments = tournaments;
   }, [tournaments]);
 
   useEffect(() => {
     if (hasLoadedDailyRef.current) cachedDailyRules = dailyRules;
   }, [dailyRules]);
-
-  // ==================================================
-  // AUTO DATE REFRESH
-  // ==================================================
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -221,25 +197,6 @@ const TournamentManagement = () => {
     return () => clearInterval(interval);
   }, []);
 
-  // ==================================================
-  // AUTO DISMISS ALERTS
-  // ==================================================
-
-  useEffect(() => {
-    if (!success && !error) return;
-
-    const timer = setTimeout(() => {
-      setSuccess("");
-      setError("");
-    }, 7000);
-
-    return () => clearTimeout(timer);
-  }, [success, error]);
-
-  // ==================================================
-  // SLOW SERVER MESSAGE
-  // ==================================================
-
   useEffect(() => {
     if (!loading) {
       setSlowLoad(false);
@@ -247,117 +204,99 @@ const TournamentManagement = () => {
     }
 
     const timer = setTimeout(() => setSlowLoad(true), SLOW_LOAD_MS);
-
     return () => clearTimeout(timer);
   }, [loading]);
 
-  // ==================================================
-  // API REQUEST
-  // ==================================================
+  const apiRequest = useCallback(
+    async (path, options = {}) => {
+      const token = getAdminToken();
 
-  const apiRequest = useCallback(async (path, options = {}) => {
-    const token = localStorage.getItem("adminToken");
+      if (!token) {
+        logoutAdmin(navigate);
+        throw new Error("Admin token not found. Please log in again.");
+      }
 
-    if (!token) {
-      window.location.href = LOGIN_PATH;
-      throw new Error("Admin token not found. Please log in again.");
-    }
+      const response = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          ...(options.headers || {}),
+        },
+        cache: "no-store",
+      });
 
-    const response = await fetch(`${API_BASE}${path}`, {
-      ...options,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-        ...(options.headers || {}),
-      },
-      cache: "no-store",
-    });
+      let result;
+      try {
+        result = await response.json();
+      } catch {
+        throw new Error(`Invalid server response (HTTP ${response.status}).`);
+      }
 
-    let result;
+      if (response.status === 401) {
+        logoutAdmin(navigate);
+        throw new Error("Admin session expired. Please log in again.");
+      }
 
-    try {
-      result = await response.json();
-    } catch {
-      throw new Error(`Invalid server response (HTTP ${response.status}).`);
-    }
+      if (response.status === 403) {
+        throw new Error("You do not have permission to perform this action.");
+      }
 
-    if (response.status === 401) {
-      localStorage.removeItem("adminToken");
-      localStorage.removeItem("bgmi_admin_logged_in");
-      window.location.href = LOGIN_PATH;
-      throw new Error("Admin session expired. Please log in again.");
-    }
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.error ||
+            result.message ||
+            `Request failed (HTTP ${response.status}).`
+        );
+      }
 
-    if (response.status === 403) {
-      throw new Error("You do not have permission to perform this action.");
-    }
-
-    if (!response.ok || !result.success) {
-      throw new Error(
-        result.error ||
-          result.message ||
-          `Request failed (HTTP ${response.status}).`
-      );
-    }
-
-    return result;
-  }, []);
-
-  // ==================================================
-  // LOAD DATA
-  // Tournaments aur daily-repeat alag-alag aate hain:
-  // tournaments aate hi table dikh jata hai, daily-repeat ka wait nahi.
-  // manual = true => Refresh button ka spinner chalta hai
-  // ==================================================
+      return result;
+    },
+    [navigate]
+  );
 
   const loadTournaments = useCallback(
     async (manual = false) => {
-      const requestId = ++loadRequestRef.current;
+      if (navigator.onLine === false) {
+        setLoading(false);
+        setRefreshing(false);
+        setError("Offline mode — connect to load tournaments.");
+        return;
+      }
 
+      const requestId = ++loadRequestRef.current;
       if (manual) setRefreshing(true);
+      setError("");
 
       const tournamentsTask = apiRequest("/api/admin/tournaments")
         .then((result) => {
-          // Ignore the response if a newer request has started
           if (requestId !== loadRequestRef.current) return;
-
           hasLoadedTournamentsRef.current = true;
-
           setTournaments(
             Array.isArray(result.tournaments) ? result.tournaments : []
           );
-
-          // Table turant dikhao
           setLoading(false);
         })
         .catch((err) => {
           if (requestId !== loadRequestRef.current) return;
-
-          console.error("Tournament load error:", err);
           setError(err.message || "Unable to load tournament data.");
         });
 
       const dailyTask = apiRequest("/api/admin/daily-repeat")
         .then((result) => {
           if (requestId !== loadRequestRef.current) return;
-
           const rulesMap = {};
-
           (result.rules || []).forEach((rule) => {
             rulesMap[rule.source_tournament_id] = {
               active: Boolean(rule.active),
               next_run_date: rule.next_run_date || "",
             };
           });
-
           hasLoadedDailyRef.current = true;
-
           setDailyRules(rulesMap);
         })
         .catch((err) => {
           if (requestId !== loadRequestRef.current) return;
-
-          console.error("Daily repeat load error:", err);
           setError(
             err.message || "Unable to load daily repeat information."
           );
@@ -373,14 +312,9 @@ const TournamentManagement = () => {
     [apiRequest]
   );
 
-  // Cache ho to background me chupchap refresh, nahi to loader dikhta hai
   useEffect(() => {
     loadTournaments(false);
   }, [loadTournaments]);
-
-  // ==================================================
-  // SECTION CLASSIFICATION
-  // ==================================================
 
   const classifiedTournaments = useMemo(() => {
     const todayList = [];
@@ -396,8 +330,6 @@ const TournamentManagement = () => {
         return;
       }
 
-      // A Live tournament always stays in "Today", whatever its date
-      // (it may have started late at night and run past midnight).
       if (status === "Live") {
         todayList.push(tournament);
         return;
@@ -432,7 +364,7 @@ const TournamentManagement = () => {
   );
 
   const filteredTournaments = useMemo(() => {
-    const searchText = deferredSearch.trim().toLowerCase();
+    const searchText = debouncedSearch.trim().toLowerCase();
 
     return sectionTournaments.filter((tournament) => {
       const matchesSearch =
@@ -449,12 +381,11 @@ const TournamentManagement = () => {
 
       return matchesSearch && matchesStatus && matchesType;
     });
-  }, [sectionTournaments, deferredSearch, filterStatus, filterType]);
+  }, [sectionTournaments, debouncedSearch, filterStatus, filterType]);
 
-  // Section/filter/search badalne par paging wapas shuru se
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [activeSection, deferredSearch, filterStatus, filterType]);
+  }, [activeSection, debouncedSearch, filterStatus, filterType]);
 
   const visibleTournaments = useMemo(
     () => filteredTournaments.slice(0, visibleCount),
@@ -462,10 +393,6 @@ const TournamentManagement = () => {
   );
 
   const remainingCount = filteredTournaments.length - visibleTournaments.length;
-
-  // ==================================================
-  // FORM HELPERS
-  // ==================================================
 
   const updateField = (event) => {
     const { name, value } = event.target;
@@ -508,14 +435,21 @@ const TournamentManagement = () => {
   };
 
   const openCreateForm = () => {
+    if (!isOnline) {
+      notify("error", "Offline mode — reconnect to create a tournament.");
+      return;
+    }
     setEditingId("");
     setForm({ ...EMPTY_FORM, date: getTodayDate(), time: "10:00" });
     setError("");
-    setSuccess("");
     setShowForm(true);
   };
 
   const openEditForm = (tournament) => {
+    if (!isOnline) {
+      notify("error", "Offline mode — reconnect to edit tournaments.");
+      return;
+    }
     setEditingId(tournament.id);
 
     setForm({
@@ -535,7 +469,6 @@ const TournamentManagement = () => {
     });
 
     setError("");
-    setSuccess("");
     setShowForm(true);
   };
 
@@ -544,9 +477,8 @@ const TournamentManagement = () => {
     resetForm();
   }, [saving]);
 
-  // Close the form with the Escape key
   useEffect(() => {
-    if (!showForm) return;
+    if (!showForm) return undefined;
 
     const onKeyDown = (event) => {
       if (event.key === "Escape" && !confirmState) closeForm();
@@ -556,10 +488,8 @@ const TournamentManagement = () => {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [showForm, confirmState, closeForm]);
 
-  // Lock page scroll while the form is open
   useEffect(() => {
-    if (!showForm) return;
-
+    if (!showForm) return undefined;
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
@@ -567,24 +497,15 @@ const TournamentManagement = () => {
     };
   }, [showForm]);
 
-  // ==================================================
-  // COMMISSION
-  // ==================================================
-
   const commissionPreview = useMemo(() => {
     const entry = Number(form.entryFee || 0);
     const prize = Number(form.prizePool || 0);
     const slots = Number(form.totalSlots || 0);
-
     const collection = entry * slots;
     const commission = collection - prize;
 
     return { collection, commission, valid: commission >= 0 };
   }, [form.entryFee, form.prizePool, form.totalSlots]);
-
-  // ==================================================
-  // VALIDATION
-  // ==================================================
 
   const validateForm = (payload) => {
     if (!payload.name) {
@@ -625,6 +546,10 @@ const TournamentManagement = () => {
       );
     }
 
+    if (payload.image && !isSafeHttpUrl(payload.image)) {
+      throw new Error("Banner Image URL must start with http:// or https://.");
+    }
+
     if (editingId) {
       const existing = tournaments.find((item) => item.id === editingId);
       const joined = Number(existing?.joinedPlayers || 0);
@@ -651,17 +576,12 @@ const TournamentManagement = () => {
     }
   };
 
-  // ==================================================
-  // CREATE / UPDATE
-  // ==================================================
-
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (saving) return;
+    if (saving || !isOnline) return;
 
     setSaving(true);
     setError("");
-    setSuccess("");
 
     try {
       const payload = {
@@ -688,7 +608,7 @@ const TournamentManagement = () => {
           { method: "PUT", body: JSON.stringify(payload) }
         );
 
-        setSuccess(result.message || "Tournament updated successfully.");
+        notify("success", result.message || "Tournament updated successfully.");
       } else {
         const id = makeId();
 
@@ -697,29 +617,26 @@ const TournamentManagement = () => {
           body: JSON.stringify({ id, ...payload, published: false }),
         });
 
-        setSuccess(`Tournament created successfully. ID: ${id}`);
+        notify("success", `Tournament created successfully. ID: ${id}`);
       }
 
       resetForm();
-
-      // Fresh list background me aayegi, form turant band
       loadTournaments();
     } catch (err) {
-      console.error("Save tournament error:", err);
       setError(err.message || "Unable to save the tournament.");
     } finally {
       setSaving(false);
     }
   };
 
-  // ==================================================
-  // PUBLISH / HIDE
-  // ==================================================
-
   const changeVisibility = async (tournament) => {
+    if (!isOnline) {
+      notify("error", "Offline mode — reconnect to change visibility.");
+      return;
+    }
+
     const isCurrentlyPublished =
       Boolean(tournament.published) && !tournament.is_hidden;
-
     const shouldPublish = !isCurrentlyPublished;
 
     const confirmed = await askConfirm({
@@ -728,14 +645,13 @@ const TournamentManagement = () => {
         ? `"${tournament.name}" will become visible to players.`
         : `"${tournament.name}" will no longer be visible to players.`,
       confirmText: shouldPublish ? "Publish" : "Hide",
-      danger: !shouldPublish,
+      variant: shouldPublish ? "primary" : "danger",
     });
 
     if (!confirmed) return;
 
     setActionId(tournament.id);
     setError("");
-    setSuccess("");
 
     try {
       const result = await apiRequest(
@@ -748,7 +664,6 @@ const TournamentManagement = () => {
         }
       );
 
-      // Turant UI update (server ne success diya hai)
       setTournaments((previous) =>
         previous.map((item) =>
           item.id === tournament.id
@@ -759,54 +674,53 @@ const TournamentManagement = () => {
         )
       );
 
-      setSuccess(
+      notify(
+        "success",
         result.message || `Visibility updated for "${tournament.name}".`
       );
-
-      // Aur background me server se sync
       loadTournaments();
     } catch (err) {
-      console.error("Visibility update error:", err);
-      setError(err.message || "Unable to update visibility.");
+      notify("error", err.message || "Unable to update visibility.");
     } finally {
       setActionId("");
     }
   };
 
-  // ==================================================
-  // STATUS
-  // ==================================================
-
   const changeStatus = async (tournament, status) => {
-    if (status === tournament.status) return;
+    if (status === tournament.status || !isOnline) return;
 
     if (status === "Completed") {
-      setError("Use the Complete Tournament action to mark a tournament as Completed.");
+      notify(
+        "error",
+        "Use the Complete Tournament action to mark a tournament as Completed."
+      );
       return;
     }
 
     if (isLockedStatus(tournament.status)) {
-      setError("The status of a Cancelled or Completed tournament cannot be changed.");
+      notify(
+        "error",
+        "The status of a Cancelled or Completed tournament cannot be changed."
+      );
       return;
     }
 
     const extraWarning =
       status === "Cancelled"
-        ? "\n\nA cancelled tournament cannot be changed again."
+        ? " A cancelled tournament cannot be changed again."
         : "";
 
     const confirmed = await askConfirm({
       title: "Change tournament status?",
       message: `"${tournament.name}" will be set to ${status}.${extraWarning}`,
       confirmText: `Set ${status}`,
-      danger: status === "Cancelled",
+      variant: status === "Cancelled" ? "danger" : "primary",
     });
 
     if (!confirmed) return;
 
     setActionId(tournament.id);
     setError("");
-    setSuccess("");
 
     try {
       const result = await apiRequest(
@@ -814,48 +728,44 @@ const TournamentManagement = () => {
         { method: "PATCH", body: JSON.stringify({ status }) }
       );
 
-      // Turant UI update
       setTournaments((previous) =>
         previous.map((item) =>
           item.id === tournament.id ? { ...item, status } : item
         )
       );
 
-      setSuccess(result.message || "Tournament status updated.");
-
-      // Background sync
+      notify("success", result.message || "Tournament status updated.");
       loadTournaments();
     } catch (err) {
-      console.error("Status update error:", err);
-      setError(err.message || "Unable to update the status.");
+      notify("error", err.message || "Unable to update the status.");
       loadTournaments();
     } finally {
       setActionId("");
     }
   };
 
-  // ==================================================
-  // DAILY REPEAT
-  // ==================================================
-
   const toggleDailyRepeat = async (tournament) => {
+    if (!isOnline) {
+      notify("error", "Offline mode — reconnect to update daily repeat.");
+      return;
+    }
+
     const tournamentId = tournament.id;
     const newStatus = !dailyRules[tournamentId]?.active;
 
     const confirmed = await askConfirm({
       title: newStatus ? "Enable Daily Repeat?" : "Disable Daily Repeat?",
       message: newStatus
-        ? `A new copy of "${tournament.name}" will be created automatically every day, starting tomorrow.`
+        ? `A new copy of "${tournament.name}" will be created automatically every day starting tomorrow.`
         : `"${tournament.name}" will stop generating new tournaments automatically.`,
       confirmText: newStatus ? "Enable Daily" : "Disable Daily",
-      danger: !newStatus,
+      variant: newStatus ? "primary" : "danger",
     });
 
     if (!confirmed) return;
 
     setDailyActionId(tournamentId);
     setError("");
-    setSuccess("");
 
     try {
       const result = await apiRequest(
@@ -863,7 +773,6 @@ const TournamentManagement = () => {
         { method: "POST", body: JSON.stringify({ enabled: newStatus }) }
       );
 
-      // Turant UI update (next run date background sync se aayegi)
       setDailyRules((previous) => ({
         ...previous,
         [tournamentId]: {
@@ -872,38 +781,38 @@ const TournamentManagement = () => {
         },
       }));
 
-      setSuccess(
+      notify(
+        "success",
         result.message ||
           (newStatus ? "Daily repeat enabled." : "Daily repeat disabled.")
       );
 
       loadTournaments();
     } catch (err) {
-      console.error("Daily repeat error:", err);
-      setError(err.message || "Unable to update daily repeat.");
+      notify("error", err.message || "Unable to update daily repeat.");
     } finally {
       setDailyActionId("");
     }
   };
 
-  // ==================================================
-  // DUPLICATE
-  // ==================================================
-
   const duplicateTournament = async (tournament) => {
+    if (!isOnline) {
+      notify("error", "Offline mode — reconnect to duplicate tournaments.");
+      return;
+    }
+
     const newId = makeId();
 
     const confirmed = await askConfirm({
       title: "Duplicate this tournament?",
-      message: `A draft copy of "${tournament.name}" will be created.\n\nNew ID: ${newId}`,
+      message: `A draft copy of "${tournament.name}" will be created with ID ${newId}.`,
       confirmText: "Create Copy",
+      variant: "primary",
     });
 
     if (!confirmed) return;
 
     setActionId(tournament.id);
-    setError("");
-    setSuccess("");
 
     try {
       const result = await apiRequest(
@@ -911,42 +820,41 @@ const TournamentManagement = () => {
         { method: "POST", body: JSON.stringify({ newId }) }
       );
 
-      setSuccess(result.message || `Tournament duplicated. New ID: ${newId}`);
-
-      // Naya record server se aayega, background me
+      notify(
+        "success",
+        result.message || `Tournament duplicated. New ID: ${newId}`
+      );
       loadTournaments();
     } catch (err) {
-      console.error("Duplicate error:", err);
-      setError(err.message || "Unable to duplicate the tournament.");
+      notify("error", err.message || "Unable to duplicate the tournament.");
     } finally {
       setActionId("");
     }
   };
 
-  // ==================================================
-  // DELETE
-  // ==================================================
-
   const deleteTournament = async (tournament) => {
+    if (!isOnline) {
+      notify("error", "Offline mode — reconnect to delete tournaments.");
+      return;
+    }
+
     const joined = Number(tournament.joinedPlayers || 0);
 
     const confirmed = await askConfirm({
       title: "Delete this tournament?",
       message:
-        `"${tournament.name}" (${tournament.id}) will be permanently deleted.\n\n` +
+        `"${tournament.name}" (${tournament.id}) will be permanently deleted. ` +
         (joined > 0
-          ? `${joined} joined player${joined === 1 ? "" : "s"} will be refunded their entry fee.\n\n`
+          ? `${joined} joined player${joined === 1 ? "" : "s"} will be refunded their entry fee. `
           : "") +
         "This action cannot be undone.",
-      confirmText: "Delete",
-      danger: true,
+      confirmText: "Delete Tournament",
+      variant: "danger",
     });
 
     if (!confirmed) return;
 
     setActionId(tournament.id);
-    setError("");
-    setSuccess("");
 
     try {
       const result = await apiRequest(
@@ -957,27 +865,22 @@ const TournamentManagement = () => {
       const refundedPlayers = Number(result.result?.refunded_players || 0);
       const totalRefunded = Number(result.result?.total_refunded || 0);
 
-      // Server ne delete kar diya => list se turant hata do
       setTournaments((previous) =>
         previous.filter((item) => item.id !== tournament.id)
       );
 
-      setSuccess(
-        `Tournament deleted. ${refundedPlayers} player${refundedPlayers === 1 ? "" : "s"} refunded, total ${money(totalRefunded)}.`
+      notify(
+        "success",
+        `Tournament deleted. ${refundedPlayers} player${refundedPlayers === 1 ? "" : "s"} refunded, total ${formatINR(totalRefunded)}.`
       );
 
       loadTournaments();
     } catch (err) {
-      console.error("Delete error:", err);
-      setError(err.message || "Unable to delete the tournament.");
+      notify("error", err.message || "Unable to delete the tournament.");
     } finally {
       setActionId("");
     }
   };
-
-  // ==================================================
-  // STATISTICS
-  // ==================================================
 
   const stats = useMemo(
     () => ({
@@ -996,179 +899,513 @@ const TournamentManagement = () => {
     [tournaments, classifiedTournaments]
   );
 
-  const statCards = [
-    { key: "total", label: "TOTAL TOURNAMENTS", value: stats.total, icon: "▦", note: "All records" },
-    { key: "today", label: "TODAY", value: stats.today, icon: "◉", note: "Scheduled & live" },
-    { key: "upcoming", label: "UPCOMING", value: stats.upcoming, icon: "➜", note: "Future dates" },
-    { key: "history", label: "HISTORY", value: stats.history, icon: "↺", note: "Past & closed" },
-    { key: "published", label: "PUBLISHED", value: stats.published, icon: "✓", note: "Visible to players" },
-    { key: "players", label: "REGISTRATIONS", value: stats.players, icon: "♟", note: "Total joined" },
-  ];
-
   const sectionInfo = {
     today: {
       title: "Today's Tournaments",
-      description: `Tournaments scheduled for ${today} (India time) and all Live tournaments.`,
+      description: `Matches scheduled for ${today} (IST) plus active Live tournaments.`,
     },
     upcoming: {
       title: "Upcoming Tournaments",
-      description: "Tournaments scheduled for future dates.",
+      description: "Scheduled matches for upcoming dates.",
     },
     history: {
       title: "Tournament History",
-      description: "Past-date, completed and cancelled tournaments.",
+      description: "Past-date, completed, and cancelled matches.",
     },
   };
 
   const anyActionRunning =
-    loading ||
-    refreshing ||
-    Boolean(actionId) ||
-    Boolean(dailyActionId);
-
-  // ==================================================
-  // UI
-  // ==================================================
+    loading || refreshing || Boolean(actionId) || Boolean(dailyActionId);
 
   return (
-    <div className="tournament-management">
-      {/* HEADER */}
-      <header className="tm-header">
-        <div className="tm-heading">
-          <div className="tm-eyebrow">
-            <span />
-            ADMIN CONTROL CENTER
-          </div>
-          <h1>
-            Tournament <em>Management</em>
-          </h1>
-          <p>Create, schedule, publish and manage BGMI tournaments.</p>
+    <div className="page ca-tm-page">
+      {toast && (
+        <div
+          className={`ca-toast ${
+            toast.type === "error" ? "ca-toast--error" : "ca-toast--success"
+          }`}
+          role={toast.type === "error" ? "alert" : "status"}
+        >
+          {toast.text}
+        </div>
+      )}
+
+      <div className="page-header">
+        <div>
+          <h2 className="page-title">Tournament Management</h2>
+          <p className="page-subtitle">
+            Create, schedule, publish, and manage BGMI Classic, TDM, and Custom Room tournaments.
+          </p>
         </div>
 
-        <div className="tm-header-actions">
+        <div className="page-header-actions">
           <button
             type="button"
-            className="tm-btn tm-btn-secondary"
+            className="btn-refresh"
             onClick={() => loadTournaments(true)}
-            disabled={anyActionRunning}
+            disabled={anyActionRunning || !isOnline}
           >
-            <span className={loading || refreshing ? "tm-spin" : ""}>↻</span>
-            {loading || refreshing ? "Refreshing..." : "Refresh"}
+            <IconRefresh size={15} />
+            <span>{loading || refreshing ? "Refreshing..." : "Refresh"}</span>
           </button>
 
           <button
             type="button"
-            className="tm-btn tm-btn-primary"
+            className="btn-primary"
             onClick={openCreateForm}
+            disabled={!isOnline}
           >
             + Create Tournament
           </button>
         </div>
-      </header>
+      </div>
 
-      {/* ALERTS */}
       {error && !showForm && (
-        <div className="tm-alert tm-alert-error" role="alert">
-          <span className="tm-alert-icon">!</span>
-          <span className="tm-alert-text">{error}</span>
-          <button type="button" onClick={() => setError("")} aria-label="Dismiss">
-            ×
-          </button>
-        </div>
-      )}
-
-      {success && (
-        <div className="tm-alert tm-alert-success" role="status">
-          <span className="tm-alert-icon">✓</span>
-          <span className="tm-alert-text">{success}</span>
-          <button type="button" onClick={() => setSuccess("")} aria-label="Dismiss">
-            ×
-          </button>
-        </div>
-      )}
-
-      {/* STATISTICS */}
-      <section className="tm-stats-grid">
-        {statCards.map((card) => (
-          <div key={card.key} className={`tm-stat-card ${card.key}`}>
-            <div className="tm-stat-top">
-              <span>{card.label}</span>
-              <i>{card.icon}</i>
-            </div>
-            <strong>{card.value}</strong>
-            <small>{card.note}</small>
-          </div>
-        ))}
-      </section>
-
-      {/* CREATE / EDIT FORM */}
-      {showForm && (
-        <div className="tm-form-overlay">
-          <div
-            className="tm-form-card"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="tm-form-title"
+        <div className="alert alert-error" role="alert">
+          <IconAlert size={16} />
+          <div style={{ flex: 1 }}>{error}</div>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => loadTournaments(true)}
+            disabled={!isOnline}
           >
-            <div className="tm-form-heading">
+            Retry
+          </button>
+        </div>
+      )}
+
+      <div className="stat-grid">
+        <CardStat
+          label="Total Tournaments"
+          value={stats.total}
+          subtitle="All tournament records"
+          accent="crimson"
+          icon={IconTrophy}
+        />
+        <CardStat
+          label="Today"
+          value={stats.today}
+          subtitle="Scheduled & live"
+          accent="amber"
+          icon={IconClock}
+        />
+        <CardStat
+          label="Published"
+          value={stats.published}
+          subtitle={`${stats.upcoming} upcoming`}
+          accent="green"
+          icon={IconMedal}
+        />
+        <CardStat
+          label="Registrations"
+          value={stats.players}
+          subtitle={`${stats.history} closed / history`}
+          accent="crimson"
+          icon={IconUsers}
+        />
+      </div>
+
+      <div className="ca-toolbar">
+        <div className="ca-tabs" role="tablist" aria-label="Tournament schedule section">
+          {[
+            ["today", "Today", stats.today],
+            ["upcoming", "Upcoming", stats.upcoming],
+            ["history", "History", stats.history],
+          ].map(([key, label, count]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={activeSection === key}
+              className={`ca-tab ${activeSection === key ? "active" : ""}`}
+              onClick={() => setActiveSection(key)}
+            >
+              <span>{label}</span>
+              <span className="ca-tab-count">{count}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="ca-tm-filters">
+          <div className="ca-search-box">
+            <span className="ca-search-icon">
+              <IconSearch size={16} />
+            </span>
+            <input
+              type="search"
+              className="ca-search-input"
+              placeholder="Search name or tournament ID..."
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              aria-label="Search tournaments"
+            />
+            {search && (
+              <button
+                type="button"
+                className="ca-search-clear"
+                onClick={() => setSearch("")}
+                aria-label="Clear search"
+              >
+                <IconClose size={14} />
+              </button>
+            )}
+          </div>
+
+          <select
+            className="ca-select ca-tm-filter-select"
+            value={filterType}
+            onChange={(event) => setFilterType(event.target.value)}
+            aria-label="Filter by type"
+          >
+            <option value="All">All Types</option>
+            <option value="Classic">Classic</option>
+            <option value="TDM">TDM</option>
+            <option value="Custom Room">Custom Room</option>
+          </select>
+
+          <select
+            className="ca-select ca-tm-filter-select"
+            value={filterStatus}
+            onChange={(event) => setFilterStatus(event.target.value)}
+            aria-label="Filter by status"
+          >
+            <option value="All">All Statuses</option>
+            {[...STATUSES, "Completed"].map((status) => (
+              <option key={status} value={status}>
+                {status}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="ca-panel ca-tm-section-bar">
+        <div>
+          <h3>{sectionInfo[activeSection].title}</h3>
+          <p className="page-subtitle">{sectionInfo[activeSection].description}</p>
+        </div>
+        <span className="ca-badge ca-badge--neutral tabular-nums">
+          IST {today}
+        </span>
+      </div>
+
+      {loading ? (
+        <div className="ca-panel">
+          <div className="ca-skeleton ca-skeleton-row" />
+          <div className="ca-skeleton ca-skeleton-row" />
+          <div className="ca-skeleton ca-skeleton-row" />
+          {slowLoad && (
+            <p className="page-subtitle" style={{ marginTop: 12 }}>
+              The tournament backend is waking up; initial load may take up to a minute.
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="table-container">
+          <table className="data-table ca-tm-table">
+            <thead>
+              <tr>
+                <th>Tournament</th>
+                <th>Format</th>
+                <th>Entry / Prize</th>
+                <th>Players</th>
+                <th>Status</th>
+                <th>Visibility</th>
+                <th>Daily Repeat</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredTournaments.length === 0 ? (
+                <tr>
+                  <td colSpan="8">
+                    <div className="ca-empty-state">
+                      <h4>No tournaments found</h4>
+                      <p>
+                        {search || filterType !== "All" || filterStatus !== "All"
+                          ? "Try clearing your search or status filters."
+                          : activeSection === "today"
+                          ? "No tournaments are scheduled for today yet."
+                          : activeSection === "upcoming"
+                          ? "No upcoming tournaments scheduled."
+                          : "Tournament history is empty."}
+                      </p>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                visibleTournaments.map((tournament) => {
+                  const busy = actionId === tournament.id;
+                  const dailyBusy = dailyActionId === tournament.id;
+                  const dailyActive = Boolean(dailyRules[tournament.id]?.active);
+                  const nextDailyDate =
+                    dailyRules[tournament.id]?.next_run_date || "";
+                  const isLocked = isLockedStatus(tournament.status);
+                  const isVisible =
+                    Boolean(tournament.published) && !tournament.is_hidden;
+
+                  const visBadge = tournament.is_hidden
+                    ? "ca-badge--danger"
+                    : tournament.published
+                    ? "ca-badge--success"
+                    : "ca-badge--warning";
+
+                  return (
+                    <tr key={tournament.id}>
+                      <td>
+                        <div className="ca-tm-title-cell">
+                          <strong>{tournament.name}</strong>
+                          <span className="mono ca-tm-id">#{tournament.id}</span>
+                          {tournament.date && (
+                            <small className="tabular-nums">
+                              {String(tournament.date).slice(0, 10)}
+                              {tournament.time
+                                ? ` • ${getTimeInput(tournament.time)}`
+                                : ""}
+                            </small>
+                          )}
+                        </div>
+                      </td>
+
+                      <td>
+                        <div className="ca-tm-format-cell">
+                          <span className="ca-badge ca-badge--neutral">
+                            {tournament.type || "Classic"}
+                          </span>
+                          <small>
+                            {tournament.mode || "—"} · {tournament.map || "—"}
+                          </small>
+                        </div>
+                      </td>
+
+                      <td>
+                        <div className="ca-tm-money-cell tabular-nums">
+                          <strong>{formatINR(tournament.entryFee)}</strong>
+                          <small>Prize: {formatINR(tournament.prizePool)}</small>
+                        </div>
+                      </td>
+
+                      <td className="tabular-nums">
+                        <strong>{tournament.joinedPlayers || 0}</strong>
+                        <span className="ca-tm-slots">
+                          {" / "}
+                          {tournament.totalSlots || 50}
+                        </span>
+                      </td>
+
+                      <td>
+                        <select
+                          className="ca-select ca-tm-status-select"
+                          data-status={tournament.status || "Draft"}
+                          value={tournament.status || "Draft"}
+                          disabled={busy || isLocked || !isOnline}
+                          aria-label={`Status of ${tournament.name}`}
+                          onChange={(event) =>
+                            changeStatus(tournament, event.target.value)
+                          }
+                        >
+                          {STATUSES.map((status) => (
+                            <option key={status} value={status}>
+                              {status}
+                            </option>
+                          ))}
+                          <option value="Completed" disabled>
+                            Completed (Locked)
+                          </option>
+                        </select>
+                      </td>
+
+                      <td>
+                        <span className={`ca-badge ${visBadge}`}>
+                          {getVisibilityLabel(tournament)}
+                        </span>
+                      </td>
+
+                      <td>
+                        <div className="ca-tm-daily-cell">
+                          <button
+                            type="button"
+                            className={`ca-tm-sm-btn ${
+                              dailyActive ? "btn-success" : "btn-secondary"
+                            }`}
+                            onClick={() => toggleDailyRepeat(tournament)}
+                            disabled={busy || dailyBusy || isLocked || !isOnline}
+                          >
+                            {dailyBusy
+                              ? "Wait..."
+                              : dailyActive
+                              ? "Daily ON"
+                              : "Daily OFF"}
+                          </button>
+                          {dailyActive && nextDailyDate && (
+                            <small className="tabular-nums">
+                              Next: {nextDailyDate}
+                            </small>
+                          )}
+                        </div>
+                      </td>
+
+                      <td>
+                        <div className="ca-tm-actions">
+                          <Link
+                            to={`/tournament/${encodeURIComponent(tournament.id)}`}
+                            className="btn-secondary ca-tm-sm-btn"
+                          >
+                            <IconMedal size={13} />
+                            <span>Players</span>
+                          </Link>
+
+                          <Link
+                            to="/rooms"
+                            className="btn-secondary ca-tm-sm-btn"
+                          >
+                            <IconKey size={13} />
+                            <span>Room</span>
+                          </Link>
+
+                          <button
+                            type="button"
+                            className="btn-secondary ca-tm-sm-btn"
+                            onClick={() => openEditForm(tournament)}
+                            disabled={busy || isLocked || !isOnline}
+                          >
+                            Edit
+                          </button>
+
+                          <button
+                            type="button"
+                            className={`ca-tm-sm-btn ${
+                              isVisible ? "btn-secondary" : "btn-success"
+                            }`}
+                            onClick={() => changeVisibility(tournament)}
+                            disabled={busy || isLocked || !isOnline}
+                          >
+                            {busy ? "..." : isVisible ? "Hide" : "Publish"}
+                          </button>
+
+                          <button
+                            type="button"
+                            className="btn-secondary ca-tm-sm-btn"
+                            onClick={() => duplicateTournament(tournament)}
+                            disabled={busy || !isOnline}
+                          >
+                            Duplicate
+                          </button>
+
+                          <button
+                            type="button"
+                            className="btn-danger ca-tm-sm-btn"
+                            onClick={() => deleteTournament(tournament)}
+                            disabled={busy || !isOnline}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {remainingCount > 0 && (
+        <div className="ca-pagination">
+          <span className="tabular-nums">
+            Showing {visibleTournaments.length} of {filteredTournaments.length}{" "}
+            matching tournaments
+          </span>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
+          >
+            Show More ({remainingCount} remaining)
+          </button>
+        </div>
+      )}
+
+      {showForm && (
+        <div
+          className="ca-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tm-form-title"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeForm();
+          }}
+        >
+          <div className="ca-modal-card ca-modal-card--wide">
+            <div className="ca-modal-header">
               <div>
-                <div className="tm-kicker">
-                  {editingId ? "EDIT MODE" : "NEW TOURNAMENT"}
-                </div>
-                <h2 id="tm-form-title">
+                <h3 id="tm-form-title">
                   {editingId ? "Edit Tournament" : "Create Tournament"}
-                </h2>
-                <p>
+                </h3>
+                <p className="page-subtitle">
                   {editingId
                     ? `Editing tournament #${editingId}`
-                    : "The new tournament will be saved as a draft."}
+                    : "New tournaments are created in Draft visibility until published."}
                 </p>
               </div>
 
               <button
                 type="button"
-                className="tm-close-btn"
+                className="ca-icon-btn"
                 onClick={closeForm}
                 disabled={saving}
                 aria-label="Close form"
               >
-                ×
+                <IconClose size={16} />
               </button>
             </div>
 
             {error && (
-              <div className="tm-alert tm-alert-error" role="alert">
-                <span className="tm-alert-icon">!</span>
-                <span className="tm-alert-text">{error}</span>
+              <div className="alert alert-error" role="alert">
+                <IconAlert size={16} />
+                <div>{error}</div>
               </div>
             )}
 
             <form onSubmit={handleSubmit}>
-              <div className="tm-form-grid">
-                <label className="tm-field tm-field-full">
+              <div className="ca-tm-form-grid">
+                <label className="ca-tm-field ca-tm-field--full">
                   <span>Tournament Name *</span>
                   <input
+                    className="ca-input"
                     name="name"
                     value={form.name}
                     onChange={updateField}
-                    placeholder="Enter tournament name"
+                    placeholder="Enter tournament title"
                     maxLength={80}
                     required
                   />
                 </label>
 
-                <label className="tm-field">
+                <label className="ca-tm-field">
                   <span>Tournament Type *</span>
-                  <select name="type" value={form.type} onChange={updateField}>
+                  <select
+                    className="ca-select"
+                    name="type"
+                    value={form.type}
+                    onChange={updateField}
+                  >
                     <option value="Classic">Classic</option>
                     <option value="TDM">TDM</option>
                     <option value="Custom Room">Custom Room</option>
                   </select>
                 </label>
 
-                <label className="tm-field">
+                <label className="ca-tm-field">
                   <span>{form.type === "TDM" ? "TDM Format" : "Game Mode"}</span>
-                  <select name="mode" value={form.mode} onChange={updateField}>
+                  <select
+                    className="ca-select"
+                    name="mode"
+                    value={form.mode}
+                    onChange={updateField}
+                  >
                     {form.type === "TDM" ? (
                       TDM_MODES.map((item) => (
                         <option key={item.value} value={item.value}>
@@ -1185,9 +1422,14 @@ const TournamentManagement = () => {
                   </select>
                 </label>
 
-                <label className="tm-field">
+                <label className="ca-tm-field">
                   <span>Map</span>
-                  <select name="map" value={form.map} onChange={updateField}>
+                  <select
+                    className="ca-select"
+                    name="map"
+                    value={form.map}
+                    onChange={updateField}
+                  >
                     {(form.type === "TDM" ? TDM_MAPS : CLASSIC_MAPS).map(
                       (map) => (
                         <option key={map} value={map}>
@@ -1198,9 +1440,10 @@ const TournamentManagement = () => {
                   </select>
                 </label>
 
-                <label className="tm-field">
+                <label className="ca-tm-field">
                   <span>Tournament Date *</span>
                   <input
+                    className="ca-input"
                     type="date"
                     name="date"
                     value={form.date}
@@ -1208,12 +1451,12 @@ const TournamentManagement = () => {
                     onChange={updateField}
                     required
                   />
-                  <small>Defaults to today's India date. You can pick a future date.</small>
                 </label>
 
-                <label className="tm-field">
-                  <span>Tournament Time *</span>
+                <label className="ca-tm-field">
+                  <span>Tournament Time (IST) *</span>
                   <input
+                    className="ca-input"
                     type="time"
                     name="time"
                     value={form.time}
@@ -1222,9 +1465,10 @@ const TournamentManagement = () => {
                   />
                 </label>
 
-                <label className="tm-field">
-                  <span>Entry Fee Per Player (₹)</span>
+                <label className="ca-tm-field">
+                  <span>Entry Fee Per Player (INR)</span>
                   <input
+                    className="ca-input"
                     type="number"
                     name="entryFee"
                     min="0"
@@ -1235,9 +1479,10 @@ const TournamentManagement = () => {
                   />
                 </label>
 
-                <label className="tm-field">
-                  <span>Winner Prize (₹)</span>
+                <label className="ca-tm-field">
+                  <span>Winner Prize (INR)</span>
                   <input
+                    className="ca-input"
                     type="number"
                     name="prizePool"
                     min="0"
@@ -1249,9 +1494,10 @@ const TournamentManagement = () => {
                 </label>
 
                 {form.type !== "TDM" && (
-                  <label className="tm-field">
-                    <span>Per Kill (₹)</span>
+                  <label className="ca-tm-field">
+                    <span>Per Kill (INR)</span>
                     <input
+                      className="ca-input"
                       type="number"
                       name="perKill"
                       min="0"
@@ -1263,13 +1509,12 @@ const TournamentManagement = () => {
                   </label>
                 )}
 
-                <label className="tm-field">
+                <label className="ca-tm-field">
                   <span>
-                    {form.type === "TDM"
-                      ? "Total Players (Automatic)"
-                      : "Total Slots"}
+                    {form.type === "TDM" ? "Total Players (Auto)" : "Total Slots"}
                   </span>
                   <input
+                    className="ca-input"
                     type="number"
                     name="totalSlots"
                     min="1"
@@ -1279,52 +1524,12 @@ const TournamentManagement = () => {
                     readOnly={form.type === "TDM"}
                     required
                   />
-                  {form.type === "TDM" && (
-                    <small>
-                      Set automatically from the selected TDM format.
-                    </small>
-                  )}
                 </label>
 
-                <div className="tm-field tm-field-full">
-                  <span>Collection &amp; Admin Commission Preview</span>
-                  <div className="tm-commission-preview">
-                    <div>
-                      <small>Total Collection</small>
-                      <strong>{money(commissionPreview.collection)}</strong>
-                    </div>
-                    <div>
-                      <small>Winner Prize</small>
-                      <strong>{money(form.prizePool)}</strong>
-                    </div>
-                    <div>
-                      <small>Admin Commission</small>
-                      <strong
-                        className={
-                          commissionPreview.valid
-                            ? "tm-commission-ok"
-                            : "tm-commission-bad"
-                        }
-                      >
-                        {money(commissionPreview.commission)}
-                      </strong>
-                    </div>
-                  </div>
-                  <small>
-                    Total players × entry fee − winner prize. Actual collection
-                    depends on successful registrations.
-                  </small>
-                  {!commissionPreview.valid && (
-                    <small className="tm-commission-bad">
-                      The prize pool exceeds the total collection, so this
-                      tournament cannot be saved.
-                    </small>
-                  )}
-                </div>
-
-                <label className="tm-field">
+                <label className="ca-tm-field">
                   <span>Tournament Status</span>
                   <select
+                    className="ca-select"
                     name="status"
                     value={form.status}
                     onChange={updateField}
@@ -1337,9 +1542,43 @@ const TournamentManagement = () => {
                   </select>
                 </label>
 
-                <label className="tm-field tm-field-full">
-                  <span>Image URL</span>
+                <div className="ca-tm-field ca-tm-field--full">
+                  <span>Collection &amp; Commission Preview</span>
+                  <div className="ca-tm-commission">
+                    <div>
+                      <small>Max Collection</small>
+                      <strong className="tabular-nums">
+                        {formatINR(commissionPreview.collection)}
+                      </strong>
+                    </div>
+                    <div>
+                      <small>Winner Prize</small>
+                      <strong className="tabular-nums">
+                        {formatINR(form.prizePool)}
+                      </strong>
+                    </div>
+                    <div>
+                      <small>Admin Commission</small>
+                      <strong
+                        className={`tabular-nums ${
+                          commissionPreview.valid ? "ok" : "bad"
+                        }`}
+                      >
+                        {formatINR(commissionPreview.commission)}
+                      </strong>
+                    </div>
+                  </div>
+                  {!commissionPreview.valid && (
+                    <small className="ca-tm-error-hint">
+                      Prize pool exceeds maximum possible entry collection.
+                    </small>
+                  )}
+                </div>
+
+                <label className="ca-tm-field ca-tm-field--full">
+                  <span>Banner Image URL</span>
                   <input
+                    className="ca-input"
                     type="url"
                     name="image"
                     value={form.image}
@@ -1348,38 +1587,38 @@ const TournamentManagement = () => {
                   />
                 </label>
 
-                <label className="tm-field tm-field-full">
+                <label className="ca-tm-field ca-tm-field--full">
                   <span>Description / Rules</span>
                   <textarea
+                    className="ca-textarea"
                     name="description"
-                    rows="4"
+                    rows="3"
                     value={form.description}
                     onChange={updateField}
-                    placeholder="Tournament rules and details..."
+                    placeholder="Tournament rules and match guidelines..."
                   />
                 </label>
               </div>
 
-              <div className="tm-form-actions">
+              <div className="ca-modal-actions">
                 <button
                   type="button"
-                  className="tm-btn tm-btn-secondary"
+                  className="btn-secondary"
                   onClick={closeForm}
                   disabled={saving}
                 >
                   Cancel
                 </button>
-
                 <button
                   type="submit"
-                  className="tm-btn tm-btn-primary"
-                  disabled={saving || !commissionPreview.valid}
+                  className="btn-primary"
+                  disabled={saving || !commissionPreview.valid || !isOnline}
                 >
                   {saving
                     ? "Saving..."
                     : editingId
-                      ? "Save Changes"
-                      : "Create Tournament"}
+                    ? "Save Changes"
+                    : "Create Tournament"}
                 </button>
               </div>
             </form>
@@ -1387,365 +1626,15 @@ const TournamentManagement = () => {
         </div>
       )}
 
-      {/* CUSTOM CONFIRM DIALOG */}
-      {confirmState && (
-        <div
-          className="tm-confirm-backdrop"
-          onClick={() => closeConfirm(false)}
-        >
-          <div
-            className="tm-confirm"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="tm-confirm-title"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div
-              className={`tm-confirm-icon ${
-                confirmState.danger ? "danger" : ""
-              }`}
-            >
-              {confirmState.danger ? "!" : "?"}
-            </div>
-
-            <div className="tm-kicker">ADMIN CONFIRMATION</div>
-
-            <h3 id="tm-confirm-title">
-              {confirmState.title || "Please confirm"}
-            </h3>
-
-            <p>{confirmState.message}</p>
-
-            <div className="tm-confirm-actions">
-              <button
-                type="button"
-                className="tm-btn tm-btn-secondary"
-                onClick={() => closeConfirm(false)}
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                autoFocus
-                className={`tm-btn ${
-                  confirmState.danger ? "tm-btn-danger" : "tm-btn-primary"
-                }`}
-                onClick={() => closeConfirm(true)}
-              >
-                {confirmState.confirmText || "Confirm"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* SECTION TABS */}
-      <div className="tm-section-tabs" role="tablist">
-        {[
-          ["today", "Today", stats.today],
-          ["upcoming", "Upcoming", stats.upcoming],
-          ["history", "History", stats.history],
-        ].map(([key, label, count]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={activeSection === key}
-            className={activeSection === key ? "active" : ""}
-            onClick={() => setActiveSection(key)}
-          >
-            {label}
-            <span>{count}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* TOOLBAR */}
-      <div className="tm-toolbar">
-        <div>
-          <div className="tm-kicker">TOURNAMENT DATABASE</div>
-          <h2>{sectionInfo[activeSection].title}</h2>
-          <p>{sectionInfo[activeSection].description}</p>
-        </div>
-
-        <div className="tm-filters">
-          <div className="tm-search">
-            <span>⌕</span>
-            <input
-              type="search"
-              placeholder="Search name or tournament ID..."
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              aria-label="Search tournaments"
-            />
-          </div>
-
-          <select
-            value={filterType}
-            onChange={(event) => setFilterType(event.target.value)}
-            aria-label="Filter by type"
-          >
-            <option value="All">All Types</option>
-            <option value="Classic">Classic</option>
-            <option value="TDM">TDM</option>
-            <option value="Custom Room">Custom Room</option>
-          </select>
-
-          <select
-            value={filterStatus}
-            onChange={(event) => setFilterStatus(event.target.value)}
-            aria-label="Filter by status"
-          >
-            <option value="All">All Statuses</option>
-            {[...STATUSES, "Completed"].map((status) => (
-              <option key={status} value={status}>
-                {status}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* TOURNAMENT TABLE */}
-      <div className="tm-table-wrap">
-        <div className="tm-table-scroll">
-        <table className="tm-table">
-          <thead>
-            <tr>
-              <th>Tournament</th>
-              <th>Type / Mode / Map</th>
-              <th>Entry</th>
-              <th>Prize</th>
-              <th>Players</th>
-              <th>Status</th>
-              <th>Visibility</th>
-              <th>Daily Repeat</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-
-          <tbody>
-            {loading ? (
-              <tr>
-                <td colSpan="9" className="tm-empty">
-                  <span className="tm-loader" />
-                  Loading tournaments...
-                  {slowLoad && (
-                    <small style={{ display: "block", marginTop: "8px" }}>
-                      The server is waking up, the first load can take up to a
-                      minute. Please wait.
-                    </small>
-                  )}
-                </td>
-              </tr>
-            ) : filteredTournaments.length === 0 ? (
-              <tr>
-                <td colSpan="9" className="tm-empty">
-                  {search || filterType !== "All" || filterStatus !== "All"
-                    ? "No tournaments match your search or filters."
-                    : activeSection === "today"
-                      ? "There are no tournaments today."
-                      : activeSection === "upcoming"
-                        ? "There are no upcoming tournaments."
-                        : "Tournament history is empty."}
-                </td>
-              </tr>
-            ) : (
-              visibleTournaments.map((tournament) => {
-                const busy = actionId === tournament.id;
-                const dailyBusy = dailyActionId === tournament.id;
-
-                const dailyActive = Boolean(dailyRules[tournament.id]?.active);
-                const nextDailyDate =
-                  dailyRules[tournament.id]?.next_run_date || "";
-
-                const isLocked = isLockedStatus(tournament.status);
-                const isVisible =
-                  Boolean(tournament.published) && !tournament.is_hidden;
-
-                return (
-                  <tr key={tournament.id}>
-                    <td>
-                      <strong>{tournament.name}</strong>
-                      <code className="tm-id">#{tournament.id}</code>
-                      {tournament.date && (
-                        <small>
-                          {String(tournament.date).slice(0, 10)}
-                          {tournament.time
-                            ? ` • ${getTimeInput(tournament.time)}`
-                            : ""}
-                        </small>
-                      )}
-                    </td>
-
-                    <td>
-                      <span className="tm-type-chip">
-                        {tournament.type || "Classic"}
-                      </span>
-                      <small>
-                        {tournament.mode || "—"} · {tournament.map || "—"}
-                      </small>
-                    </td>
-
-                    <td className="tm-money">{money(tournament.entryFee)}</td>
-                    <td className="tm-money">{money(tournament.prizePool)}</td>
-
-                    <td>
-                      <strong>
-                        {tournament.joinedPlayers || 0}
-                        <span className="tm-slots">
-                          {" / "}
-                          {tournament.totalSlots || 50}
-                        </span>
-                      </strong>
-                    </td>
-
-                    <td>
-                      <select
-                        className="tm-status-select"
-                        data-status={tournament.status || "Draft"}
-                        value={tournament.status || "Draft"}
-                        disabled={busy || isLocked}
-                        aria-label={`Status of ${tournament.name}`}
-                        onChange={(event) =>
-                          changeStatus(tournament, event.target.value)
-                        }
-                      >
-                        {STATUSES.map((status) => (
-                          <option key={status} value={status}>
-                            {status}
-                          </option>
-                        ))}
-                        <option value="Completed" disabled>
-                          Completed (Locked)
-                        </option>
-                      </select>
-                    </td>
-
-                    <td>
-                      <span
-                        className={`tm-visibility ${
-                          tournament.is_hidden
-                            ? "is-hidden"
-                            : tournament.published
-                              ? "is-visible"
-                              : "is-unpublished"
-                        }`}
-                      >
-                        <i />
-                        {getVisibilityLabel(tournament)}
-                      </span>
-                    </td>
-
-                    <td>
-                      <div className="tm-daily-repeat">
-                        <span
-                          className={`tm-daily-status ${
-                            dailyActive ? "is-active" : "is-inactive"
-                          }`}
-                        >
-                          {dailyActive ? "DAILY ON" : "DAILY OFF"}
-                        </span>
-
-                        <button
-                          type="button"
-                          className={`tm-action-btn ${
-                            dailyActive ? "tm-daily-disable" : "tm-daily-enable"
-                          }`}
-                          onClick={() => toggleDailyRepeat(tournament)}
-                          disabled={busy || dailyBusy || isLocked}
-                        >
-                          {dailyBusy
-                            ? "Please wait..."
-                            : dailyActive
-                              ? "Disable Daily"
-                              : "Enable Daily"}
-                        </button>
-
-                        {dailyActive && nextDailyDate && (
-                          <small className="tm-daily-date">
-                            Next run: {nextDailyDate}
-                          </small>
-                        )}
-                      </div>
-                    </td>
-
-                    <td>
-                      <div className="tm-row-actions">
-                        <button
-                          type="button"
-                          className="tm-action-btn"
-                          onClick={() => openEditForm(tournament)}
-                          disabled={busy || isLocked}
-                        >
-                          Edit
-                        </button>
-
-                        <button
-                          type="button"
-                          className="tm-action-btn"
-                          onClick={() => changeVisibility(tournament)}
-                          disabled={busy || isLocked}
-                        >
-                          {busy ? "..." : isVisible ? "Hide" : "Publish"}
-                        </button>
-
-                        <button
-                          type="button"
-                          className="tm-action-btn"
-                          onClick={() => duplicateTournament(tournament)}
-                          disabled={busy}
-                        >
-                          Duplicate
-                        </button>
-
-                        <button
-                          type="button"
-                          className="tm-action-btn tm-action-danger"
-                          onClick={() => deleteTournament(tournament)}
-                          disabled={busy}
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-        </div>
-
-        {remainingCount > 0 && (
-          <div style={{ textAlign: "center", padding: "16px" }}>
-            <button
-              type="button"
-              className="tm-btn tm-btn-secondary"
-              onClick={() =>
-                setVisibleCount((count) => count + PAGE_SIZE)
-              }
-            >
-              Show more ({remainingCount} remaining)
-            </button>
-          </div>
-        )}
-
-        <div className="tm-table-footer">
-          <span>
-            Showing <strong>{visibleTournaments.length}</strong> of{" "}
-            <strong>{filteredTournaments.length}</strong> matching ·{" "}
-            <strong>{tournaments.length}</strong> total tournaments
-          </span>
-          <span>
-            India date: <strong>{today}</strong>
-          </span>
-          <span className="tm-db-status">
-            <i /> SUPABASE
-          </span>
-        </div>
-      </div>
+      <ConfirmModal
+        open={Boolean(confirmState)}
+        title={confirmState?.title || "Confirm Action"}
+        message={confirmState?.message}
+        confirmLabel={confirmState?.confirmText || "Confirm"}
+        variant={confirmState?.variant || "danger"}
+        onConfirm={() => closeConfirm(true)}
+        onCancel={() => closeConfirm(false)}
+      />
     </div>
   );
 };

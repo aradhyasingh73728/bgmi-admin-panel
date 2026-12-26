@@ -1,4 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import CardStat from "../components/CardStat";
+import {
+  IconAlert,
+  IconClose,
+  IconCopy,
+  IconDeposit,
+  IconRefresh,
+  IconSearch,
+} from "../components/Icons";
+import { getAdminToken } from "../utils/auth";
+import { useOnlineStatus } from "../utils/pwa";
+import { formatINR, useDebounce } from "../utils/security";
 import "./DepositUsers.css";
 
 const API =
@@ -7,16 +19,15 @@ const API =
     ? "http://localhost:5002"
     : "https://deposit-and-join-tournament-server-5002.onrender.com";
 
-/* ============================= ADMIN TOKEN ============================= */
-const getAdminHeaders = (withJson = false) => {
-  const token = String(localStorage.getItem("adminToken") || "").trim();
+const PAGE_SIZE = 20;
 
+const getAdminHeaders = (withJson = false) => {
+  const token = String(getAdminToken() || "").trim();
   if (!token) return null;
 
   const headers = {
     Authorization: `Bearer ${token}`,
   };
-
   if (withJson) headers["Content-Type"] = "application/json";
   return headers;
 };
@@ -26,14 +37,38 @@ const getErrorMessage = (status, fallback) => {
     return "Your admin session has expired. Please log in again.";
   }
   if (status === 404) return "The requested deposit was not found.";
-  if (status === 409) return "This deposit has already been processed. The list has been refreshed.";
-  if (status >= 500) return "The server is temporarily unavailable. Please try again.";
+  if (status === 409) {
+    return "This deposit has already been processed. The list has been refreshed.";
+  }
+  if (status >= 500) {
+    return "The server is temporarily unavailable. Please try again.";
+  }
   return fallback;
 };
 
+const formatIndianDate = (dateString) => {
+  if (!dateString) return "—";
+  const date = new Date(dateString);
+  if (Number.isNaN(date.getTime())) return String(dateString);
+
+  return date.toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+};
+
 const DepositUsers = () => {
+  const isOnline = useOnlineStatus();
   const [deposits, setDeposits] = useState([]);
   const [filter, setFilter] = useState("pending");
+  const [searchQuery, setSearchQuery] = useState("");
+  const debouncedQuery = useDebounce(searchQuery, 200);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState(null);
@@ -41,23 +76,19 @@ const DepositUsers = () => {
   const [modal, setModal] = useState(null);
   const [rejectReason, setRejectReason] = useState("");
 
-  const formatIndianDate = (dateString) => {
-    if (!dateString) return "-";
-    const date = new Date(dateString);
-    if (Number.isNaN(date.getTime())) return String(dateString);
-
-    return date.toLocaleString("en-IN", {
-      timeZone: "Asia/Kolkata",
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: true,
-    });
-  };
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const fetchDeposits = useCallback(async (showLoader = true) => {
+    if (navigator.onLine === false) {
+      if (showLoader) setLoading(false);
+      setError("Offline mode — reconnect to load deposit requests.");
+      return;
+    }
+
     try {
       if (showLoader) setLoading(true);
       setError("");
@@ -78,7 +109,9 @@ const DepositUsers = () => {
       }
 
       if (!response.ok) {
-        throw new Error(getErrorMessage(response.status, "Unable to load deposits."));
+        throw new Error(
+          getErrorMessage(response.status, "Unable to load deposits.")
+        );
       }
 
       const data = await response.json();
@@ -98,12 +131,32 @@ const DepositUsers = () => {
     fetchDeposits();
   }, [fetchDeposits]);
 
+  const copyUtr = (utr) => {
+    if (!utr) return;
+    navigator.clipboard?.writeText(String(utr));
+    setNotice({ type: "success", message: `Copied UTR: ${utr}` });
+  };
+
   const openStatusModal = (deposit, status) => {
+    if (!isOnline) {
+      setNotice({
+        type: "error",
+        message: "Offline mode — connect to approve or reject deposits.",
+      });
+      return;
+    }
     setRejectReason("");
     setModal({ type: "status", deposit, status });
   };
 
   const openDeleteModal = (deposit) => {
+    if (!isOnline) {
+      setNotice({
+        type: "error",
+        message: "Offline mode — connect to delete deposit records.",
+      });
+      return;
+    }
     setModal({ type: "delete", deposit });
   };
 
@@ -114,7 +167,9 @@ const DepositUsers = () => {
   };
 
   const updateStatus = async () => {
-    if (!modal || modal.type !== "status" || processingId !== null) return;
+    if (!modal || modal.type !== "status" || processingId !== null || !isOnline) {
+      return;
+    }
 
     const { deposit, status } = modal;
     const headers = getAdminHeaders(true);
@@ -158,7 +213,7 @@ const DepositUsers = () => {
           type: "success",
           message:
             status === "approved"
-              ? "Deposit approved successfully."
+              ? "Deposit approved and wallet credited successfully."
               : "Deposit rejected successfully.",
         });
         await fetchDeposits(false);
@@ -183,7 +238,9 @@ const DepositUsers = () => {
   };
 
   const deleteDeposit = async () => {
-    if (!modal || modal.type !== "delete" || processingId !== null) return;
+    if (!modal || modal.type !== "delete" || processingId !== null || !isOnline) {
+      return;
+    }
 
     const { deposit } = modal;
     const headers = getAdminHeaders();
@@ -230,179 +287,268 @@ const DepositUsers = () => {
     }
   };
 
-  const filteredDeposits = useMemo(
-    () => deposits.filter((deposit) => deposit.status === filter),
-    [deposits, filter]
+  const getCount = useCallback(
+    (status) => deposits.filter((d) => d.status === status).length,
+    [deposits]
   );
 
-  const getCount = (status) =>
-    deposits.filter((deposit) => deposit.status === status).length;
+  const pendingAmount = useMemo(
+    () =>
+      deposits
+        .filter((d) => d.status === "pending")
+        .reduce((sum, d) => sum + (Number(d.amount) || 0), 0),
+    [deposits]
+  );
 
-  const formatAmount = (amount) => {
-    const number = Number(amount);
-    return Number.isFinite(number)
-      ? number.toLocaleString("en-IN", { maximumFractionDigits: 2 })
-      : amount ?? "-";
-  };
+  const filteredDeposits = useMemo(() => {
+    const q = debouncedQuery.trim().toLowerCase();
+    return deposits.filter((deposit) => {
+      if (deposit.status !== filter) return false;
+      if (!q) return true;
+      return (
+        String(deposit.name || "").toLowerCase().includes(q) ||
+        String(deposit.profile_id || "").toLowerCase().includes(q) ||
+        String(deposit.email || "").toLowerCase().includes(q) ||
+        String(deposit.utr || "").toLowerCase().includes(q)
+      );
+    });
+  }, [deposits, filter, debouncedQuery]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filter, debouncedQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredDeposits.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paginatedDeposits = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredDeposits.slice(start, start + PAGE_SIZE);
+  }, [filteredDeposits, safePage]);
 
   return (
-    <div className="deposit-admin">
-      <div className="deposit-page-header">
-        <div>
-          <span className="deposit-eyebrow">ADMIN CONTROL PANEL</span>
-          <h1>Deposit Requests</h1>
-          <p>Review, approve, reject, and manage user deposits.</p>
+    <div className="page ca-deposit-page">
+      {notice && (
+        <div
+          className={`ca-toast ${
+            notice.type === "error" ? "ca-toast--error" : "ca-toast--success"
+          }`}
+          role="status"
+        >
+          {notice.message}
         </div>
+      )}
+
+      <div className="page-header">
+        <div>
+          <h2 className="page-title">Deposit Verification</h2>
+          <p className="page-subtitle">
+            Verify UTR references against bank statements before crediting player wallets.
+          </p>
+        </div>
+
         <button
           type="button"
-          className="deposit-refresh-btn"
+          className="btn-refresh"
           onClick={() => fetchDeposits()}
-          disabled={loading || processingId !== null}
+          disabled={loading || processingId !== null || !isOnline}
         >
-          <span className={loading ? "deposit-refresh-icon is-spinning" : "deposit-refresh-icon"}>
-            ↻
-          </span>
-          Refresh
+          <IconRefresh size={15} />
+          <span>{loading ? "Loading..." : "Refresh"}</span>
         </button>
       </div>
 
-      <div className="deposit-summary-grid">
-        <div className="deposit-summary-card">
-          <span className="summary-label">Total Requests</span>
-          <strong>{deposits.length}</strong>
-          <span className="summary-foot">All deposit records</span>
+      <div className="stat-grid">
+        <CardStat
+          label="Total Requests"
+          value={deposits.length}
+          subtitle="All deposit submissions"
+          accent="crimson"
+          icon={IconDeposit}
+        />
+        <CardStat
+          label="Pending Review"
+          value={getCount("pending")}
+          subtitle={`${formatINR(pendingAmount)} awaiting check`}
+          accent="amber"
+          icon={IconDeposit}
+        />
+        <CardStat
+          label="Approved"
+          value={getCount("approved")}
+          subtitle="Wallet credited"
+          accent="green"
+          icon={IconDeposit}
+        />
+        <CardStat
+          label="Rejected"
+          value={getCount("rejected")}
+          subtitle="Declined submissions"
+          accent="crimson"
+          icon={IconDeposit}
+        />
+      </div>
+
+      <div className="ca-toolbar">
+        <div className="ca-tabs" role="tablist" aria-label="Deposit status">
+          {["pending", "approved", "rejected"].map((status) => (
+            <button
+              key={status}
+              type="button"
+              role="tab"
+              aria-selected={filter === status}
+              className={`ca-tab ${filter === status ? "active" : ""}`}
+              onClick={() => setFilter(status)}
+            >
+              <span style={{ textTransform: "capitalize" }}>{status}</span>
+              <span className="ca-tab-count">{getCount(status)}</span>
+            </button>
+          ))}
         </div>
-        <div className="deposit-summary-card pending-card">
-          <span className="summary-label">Pending</span>
-          <strong>{getCount("pending")}</strong>
-          <span className="summary-foot">Awaiting review</span>
-        </div>
-        <div className="deposit-summary-card approved-card">
-          <span className="summary-label">Approved</span>
-          <strong>{getCount("approved")}</strong>
-          <span className="summary-foot">Successfully credited</span>
-        </div>
-        <div className="deposit-summary-card rejected-card">
-          <span className="summary-label">Rejected</span>
-          <strong>{getCount("rejected")}</strong>
-          <span className="summary-foot">Not approved</span>
+
+        <div className="ca-search-box">
+          <span className="ca-search-icon">
+            <IconSearch size={16} />
+          </span>
+          <input
+            type="text"
+            className="ca-search-input"
+            placeholder="Search user, profile ID, email, or UTR..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search deposits"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              className="ca-search-clear"
+              onClick={() => setSearchQuery("")}
+              aria-label="Clear search"
+            >
+              <IconClose size={14} />
+            </button>
+          )}
         </div>
       </div>
 
-      <section className="deposit-panel">
-        <div className="deposit-panel-heading">
-          <div>
-            <h2>Deposit Management</h2>
-            <p>Check the payment details before changing a request status.</p>
-          </div>
-          <div className="deposit-filter" role="tablist" aria-label="Deposit status filter">
-            {["pending", "approved", "rejected"].map((status) => (
-              <button
-                type="button"
-                key={status}
-                role="tab"
-                aria-selected={filter === status}
-                className={`deposit-filter-btn ${filter === status ? "active" : ""} ${status}`}
-                onClick={() => setFilter(status)}
-              >
-                {status}
-                <span>{getCount(status)}</span>
-              </button>
-            ))}
-          </div>
+      {error && (
+        <div className="alert alert-error" role="alert">
+          <IconAlert size={16} />
+          <div style={{ flex: 1 }}>{error}</div>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => fetchDeposits()}
+            disabled={!isOnline}
+          >
+            Retry
+          </button>
         </div>
+      )}
 
-        {notice && (
-          <div className={`deposit-notice ${notice.type}`} role="status">
-            <span>{notice.type === "success" ? "✓" : "!"}</span>
-            <p>{notice.message}</p>
-            <button type="button" aria-label="Dismiss message" onClick={() => setNotice(null)}>
-              ×
-            </button>
-          </div>
-        )}
-
-        {error && (
-          <div className="deposit-error" role="alert">
-            <span>{error}</span>
-            <button type="button" onClick={() => fetchDeposits()}>
-              Try again
-            </button>
-          </div>
-        )}
-
-        {loading ? (
-          <div className="deposit-loading">
-            <span className="deposit-spinner" />
-            <p>Loading deposit requests...</p>
-          </div>
-        ) : (
-          <div className="deposit-table-wrap">
-            <table className="deposit-table">
-              <thead>
+      {loading ? (
+        <div className="ca-panel">
+          <div className="ca-skeleton ca-skeleton-row" />
+          <div className="ca-skeleton ca-skeleton-row" />
+          <div className="ca-skeleton ca-skeleton-row" />
+        </div>
+      ) : (
+        <div className="table-container">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Player</th>
+                <th>Profile ID</th>
+                <th>Email</th>
+                <th>Amount</th>
+                <th>UTR</th>
+                <th>Date / Time (IST)</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {paginatedDeposits.length === 0 ? (
                 <tr>
-                  <th>User</th>
-                  <th>Profile ID</th>
-                  <th>Email</th>
-                  <th>Amount</th>
-                  <th>UTR</th>
-                  <th>Date / Time (IST)</th>
-                  <th>Status</th>
-                  <th>Action</th>
+                  <td colSpan="8">
+                    <div className="ca-empty-state">
+                      <h4>No {filter} deposit records</h4>
+                      <p>
+                        {searchQuery
+                          ? "Try clearing your search filter."
+                          : "Matching deposits will appear here."}
+                      </p>
+                    </div>
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {filteredDeposits.length === 0 ? (
-                  <tr>
-                    <td colSpan="8" className="deposit-empty">
-                      <span className="deposit-empty-icon">▤</span>
-                      <strong>No {filter} deposits</strong>
-                      <small>There are no records in this category.</small>
-                    </td>
-                  </tr>
-                ) : (
-                  filteredDeposits.map((deposit) => (
+              ) : (
+                paginatedDeposits.map((deposit) => {
+                  const statusTone =
+                    deposit.status === "approved"
+                      ? "ca-badge--success"
+                      : deposit.status === "rejected"
+                      ? "ca-badge--danger"
+                      : "ca-badge--warning";
+
+                  return (
                     <tr key={deposit.id}>
-                      <td data-label="User">
-                        <strong className="deposit-user-name">{deposit.name || "Unknown"}</strong>
+                      <td>
+                        <strong>{deposit.name || "Unknown"}</strong>
                       </td>
-                      <td data-label="Profile ID">
-                        <span className="deposit-mono">{deposit.profile_id || "-"}</span>
+                      <td>
+                        <span className="mono ca-profile-chip">
+                          {deposit.profile_id || "—"}
+                        </span>
                       </td>
-                      <td data-label="Email" className="deposit-email">
-                        {deposit.email || "-"}
+                      <td className="ca-email-cell">{deposit.email || "—"}</td>
+                      <td>
+                        <strong className="tabular-nums ca-deposit-amt">
+                          {formatINR(deposit.amount)}
+                        </strong>
                       </td>
-                      <td data-label="Amount">
-                        <strong className="deposit-amount">₹{formatAmount(deposit.amount)}</strong>
+                      <td>
+                        <div className="ca-utr-cell">
+                          <span className="mono">{deposit.utr || "—"}</span>
+                          {deposit.utr && (
+                            <button
+                              type="button"
+                              className="ca-icon-btn"
+                              onClick={() => copyUtr(deposit.utr)}
+                              aria-label="Copy UTR"
+                            >
+                              <IconCopy size={13} />
+                            </button>
+                          )}
+                        </div>
                       </td>
-                      <td data-label="UTR">
-                        <span className="deposit-mono">{deposit.utr || "-"}</span>
-                      </td>
-                      <td data-label="Date / Time">
+                      <td className="ca-date-cell">
                         {deposit.date_ist || formatIndianDate(deposit.date)}
                       </td>
-                      <td data-label="Status">
-                        <span className={`deposit-status ${deposit.status || "unknown"}`}>
+                      <td>
+                        <span className={`ca-badge ${statusTone}`}>
                           {deposit.status || "unknown"}
                         </span>
                       </td>
-                      <td data-label="Action">
-                        <div className="deposit-actions">
+                      <td>
+                        <div className="ca-row-actions">
                           {deposit.status === "pending" ? (
                             <>
                               <button
                                 type="button"
-                                className="deposit-action-btn approve"
-                                disabled={processingId !== null}
-                                onClick={() => openStatusModal(deposit, "approved")}
+                                className="btn-success ca-btn-sm"
+                                disabled={processingId !== null || !isOnline}
+                                onClick={() =>
+                                  openStatusModal(deposit, "approved")
+                                }
                               >
                                 Approve
                               </button>
                               <button
                                 type="button"
-                                className="deposit-action-btn reject"
-                                disabled={processingId !== null}
-                                onClick={() => openStatusModal(deposit, "rejected")}
+                                className="btn-danger ca-btn-sm"
+                                disabled={processingId !== null || !isOnline}
+                                onClick={() =>
+                                  openStatusModal(deposit, "rejected")
+                                }
                               >
                                 Reject
                               </button>
@@ -410,8 +556,8 @@ const DepositUsers = () => {
                           ) : (
                             <button
                               type="button"
-                              className="deposit-action-btn delete"
-                              disabled={processingId !== null}
+                              className="btn-danger ca-btn-sm"
+                              disabled={processingId !== null || !isOnline}
                               onClick={() => openDeleteModal(deposit)}
                             >
                               Delete
@@ -420,68 +566,115 @@ const DepositUsers = () => {
                         </div>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {filteredDeposits.length > PAGE_SIZE && (
+        <div className="ca-pagination">
+          <span className="tabular-nums">
+            Page {safePage} of {totalPages} ({filteredDeposits.length} records)
+          </span>
+          <div className="ca-pagination-controls">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={safePage <= 1}
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={safePage >= totalPages}
+            >
+              Next
+            </button>
           </div>
-        )}
-      </section>
+        </div>
+      )}
 
       {modal && (
         <div
-          className="deposit-modal-backdrop"
+          className="ca-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="deposit-modal-title"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) closeModal();
           }}
         >
-          <section
-            className="deposit-confirm-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="deposit-modal-title"
-          >
-            <div className={`deposit-modal-icon ${modal.type === "delete" || modal.status === "rejected" ? "danger" : "success"}`}>
-              {modal.type === "delete" ? "⌫" : modal.status === "approved" ? "✓" : "!"}
+          <div className="ca-modal-card">
+            <div className="ca-modal-header">
+              <h3 id="deposit-modal-title">
+                {modal.type === "delete"
+                  ? "Delete Deposit Record?"
+                  : modal.status === "approved"
+                  ? "Approve Deposit & Credit Wallet?"
+                  : "Reject Deposit Request?"}
+              </h3>
+              <button
+                type="button"
+                className="ca-icon-btn"
+                onClick={closeModal}
+                disabled={processingId !== null}
+                aria-label="Close modal"
+              >
+                <IconClose size={16} />
+              </button>
             </div>
-            <h2 id="deposit-modal-title">
+
+            <p className="ca-modal-body">
               {modal.type === "delete"
-                ? "Delete Deposit?"
+                ? "This deposit record will be permanently removed."
                 : modal.status === "approved"
-                  ? "Approve Deposit?"
-                  : "Reject Deposit?"}
-            </h2>
-            <p className="deposit-modal-description">
-              {modal.type === "delete"
-                ? "This deposit record will be permanently deleted. This action cannot be undone."
-                : modal.status === "approved"
-                  ? "Confirm that you have verified this payment in your bank statement before approving it."
-                  : "Confirm that you want to reject this deposit request."}
+                ? "Confirm that you have verified this UTR payment in your bank statement before crediting the player's wallet."
+                : "Provide an optional rejection note for this deposit submission."}
             </p>
 
-            <div className="deposit-modal-details">
-              <div><span>Profile ID</span><strong>{modal.deposit.profile_id || "-"}</strong></div>
-              <div><span>Amount</span><strong>₹{formatAmount(modal.deposit.amount)}</strong></div>
-              <div><span>UTR</span><strong>{modal.deposit.utr || "-"}</strong></div>
+            <div className="ca-modal-kv">
+              <div>
+                <span>Profile ID</span>
+                <strong className="mono">{modal.deposit.profile_id || "—"}</strong>
+              </div>
+              <div>
+                <span>Amount</span>
+                <strong className="tabular-nums">
+                  {formatINR(modal.deposit.amount)}
+                </strong>
+              </div>
+              <div>
+                <span>UTR Reference</span>
+                <strong className="mono">{modal.deposit.utr || "—"}</strong>
+              </div>
             </div>
 
             {modal.type === "status" && modal.status === "rejected" && (
-              <label className="deposit-reason-label">
-                Rejection reason <span>(optional)</span>
+              <div className="ca-field" style={{ marginTop: 14 }}>
+                <label htmlFor="deposit-reject-reason">
+                  Rejection Reason (Optional)
+                </label>
                 <textarea
+                  id="deposit-reject-reason"
+                  className="ca-textarea"
                   value={rejectReason}
                   onChange={(event) => setRejectReason(event.target.value)}
-                  placeholder="Enter a reason for rejecting this deposit..."
-                  rows={3}
+                  placeholder="Example: Invalid UTR or duplicate reference..."
                   maxLength={500}
                 />
-              </label>
+              </div>
             )}
 
-            <div className="deposit-modal-actions">
+            <div className="ca-modal-actions">
               <button
                 type="button"
-                className="deposit-modal-cancel"
+                className="btn-secondary"
                 onClick={closeModal}
                 disabled={processingId !== null}
               >
@@ -489,20 +682,24 @@ const DepositUsers = () => {
               </button>
               <button
                 type="button"
-                className={`deposit-modal-confirm ${modal.type === "delete" || modal.status === "rejected" ? "danger" : "success"}`}
+                className={
+                  modal.type === "delete" || modal.status === "rejected"
+                    ? "btn-danger"
+                    : "btn-primary"
+                }
                 onClick={modal.type === "delete" ? deleteDeposit : updateStatus}
-                disabled={processingId !== null}
+                disabled={processingId !== null || !isOnline}
               >
                 {processingId !== null
-                  ? "Please wait..."
+                  ? "Processing..."
                   : modal.type === "delete"
-                    ? "Delete Deposit"
-                    : modal.status === "approved"
-                      ? "Confirm Approval"
-                      : "Confirm Rejection"}
+                  ? "Delete Deposit"
+                  : modal.status === "approved"
+                  ? "Confirm Approval"
+                  : "Confirm Rejection"}
               </button>
             </div>
-          </section>
+          </div>
         </div>
       )}
     </div>

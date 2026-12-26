@@ -5,12 +5,24 @@ import {
   useRef,
   useState,
 } from "react";
-
+import { useNavigate } from "react-router-dom";
+import CardStat from "../components/CardStat";
+import {
+  IconAlert,
+  IconChat,
+  IconClose,
+  IconRefresh,
+  IconSearch,
+  IconUsers,
+} from "../components/Icons";
+import { getAdminToken, logoutAdmin } from "../utils/auth";
+import { useOnlineStatus } from "../utils/pwa";
+import {
+  isSafeImageUrl,
+  useDebounce,
+  useVisibilityPolling,
+} from "../utils/security";
 import "./AdminSupport.css";
-
-// ======================================================
-// API CONFIGURATION
-// ======================================================
 
 const isLocalhost =
   window.location.hostname === "localhost" ||
@@ -20,26 +32,19 @@ const isLocalhost =
 const API_BASE = (
   isLocalhost
     ? "http://localhost:5006"
-    : import.meta.env.VITE_SUPPORT_API_URL ||
+    : process.env.REACT_APP_SUPPORT_API_URL ||
       "https://c-support-server-5006.onrender.com"
 ).replace(/\/$/, "");
 
-// Player frontend URL (used for relative avatar paths)
 const USER_APP_URL = (
-  import.meta.env.VITE_USER_APP_URL ||
+  process.env.REACT_APP_USER_APP_URL ||
   (isLocalhost ? "http://localhost:3001" : "")
 ).replace(/\/$/, "");
-
-const LOGIN_PATH = "/admin-login";
 
 const CHAT_POLL_MS = 10000;
 const MESSAGE_POLL_MS = 5000;
 const TOAST_MS = 5000;
 const MAX_MESSAGE_LENGTH = 1000;
-
-// ======================================================
-// HELPERS
-// ======================================================
 
 const getInitial = (name) =>
   String(name || "U").trim().charAt(0).toUpperCase() || "U";
@@ -54,15 +59,13 @@ const getUserAvatar = (chat) => {
 
   if (!avatar || typeof avatar !== "string") return "";
 
-  // Storage URL, HTTP URL, data URL or blob URL
-  if (/^(https?:\/\/|data:|blob:)/i.test(avatar)) return avatar;
-
-  // Relative path served by the player frontend
-  if (avatar.startsWith("/")) {
-    return USER_APP_URL ? `${USER_APP_URL}${avatar}` : "";
+  const trimmed = avatar.trim();
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    const resolved = USER_APP_URL ? `${USER_APP_URL}${trimmed}` : "";
+    return isSafeImageUrl(resolved) ? resolved : "";
   }
 
-  return avatar;
+  return isSafeImageUrl(trimmed) ? trimmed : "";
 };
 
 const getUserName = (chat) =>
@@ -73,10 +76,7 @@ const getUserName = (chat) =>
   "Player";
 
 const getUserEmail = (chat) =>
-  chat?.profile?.email ||
-  chat?.user?.email ||
-  chat?.email ||
-  "";
+  chat?.profile?.email || chat?.user?.email || chat?.email || "";
 
 const isSameDay = (a, b) =>
   a.getFullYear() === b.getFullYear() &&
@@ -89,32 +89,30 @@ const parseDate = (value) => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
-// Time for message bubbles
 const formatTime = (value) => {
   const date = parseDate(value);
   if (!date) return "";
-
-  return date.toLocaleTimeString([], {
+  return date.toLocaleTimeString("en-IN", {
+    timeZone: "Asia/Kolkata",
     hour: "2-digit",
     minute: "2-digit",
   });
 };
 
-// Time (today) or short date (older) for the conversation list
 const formatListTime = (value) => {
   const date = parseDate(value);
   if (!date) return "";
-
   if (isSameDay(date, new Date())) return formatTime(value);
-
-  return date.toLocaleDateString([], { day: "numeric", month: "short" });
+  return date.toLocaleDateString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+  });
 };
 
-// Day separator label inside the conversation
 const formatDay = (value) => {
   const date = parseDate(value);
   if (!date) return "";
-
   const now = new Date();
   const yesterday = new Date();
   yesterday.setDate(now.getDate() - 1);
@@ -122,16 +120,13 @@ const formatDay = (value) => {
   if (isSameDay(date, now)) return "Today";
   if (isSameDay(date, yesterday)) return "Yesterday";
 
-  return date.toLocaleDateString([], {
+  return date.toLocaleDateString("en-IN", {
+    timeZone: "Asia/Kolkata",
     day: "numeric",
     month: "short",
     year: "numeric",
   });
 };
-
-// ======================================================
-// USER AVATAR COMPONENT
-// ======================================================
 
 const UserAvatar = ({ chat, name }) => {
   const avatarUrl = getUserAvatar(chat);
@@ -142,12 +137,13 @@ const UserAvatar = ({ chat, name }) => {
   }, [avatarUrl]);
 
   return (
-    <div className="admin-user-avatar">
+    <div className="ca-sup-avatar">
       {avatarUrl && !imageFailed ? (
         <img
           src={avatarUrl}
           alt={`${name || "Player"} profile`}
           loading="lazy"
+          referrerPolicy="no-referrer"
           onError={() => setImageFailed(true)}
         />
       ) : (
@@ -157,17 +153,17 @@ const UserAvatar = ({ chat, name }) => {
   );
 };
 
-// ======================================================
-// ADMIN SUPPORT COMPONENT
-// ======================================================
-
 const AdminSupport = () => {
+  const navigate = useNavigate();
+  const isOnline = useOnlineStatus();
+
   const [chats, setChats] = useState([]);
   const [activeChat, setActiveChat] = useState(null);
   const [messages, setMessages] = useState([]);
 
   const [message, setMessage] = useState("");
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebounce(search, 200);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -183,123 +179,107 @@ const AdminSupport = () => {
   const activeIdRef = useRef("");
   const scrollStateRef = useRef({ chatId: "", count: 0 });
 
-  const hasToken = Boolean(localStorage.getItem("adminToken"));
-
-  // Always know which chat is currently open (prevents stale responses)
+  const hasToken = Boolean(getAdminToken());
   activeIdRef.current = activeChat?.id ? String(activeChat.id) : "";
-
-  // ======================================================
-  // IN-APP NOTIFICATIONS (replaces browser alerts)
-  // ======================================================
 
   const notify = useCallback((type, text) => {
     setToast({ type, text, id: Date.now() });
   }, []);
 
   useEffect(() => {
-    if (!toast) return;
-
+    if (!toast) return undefined;
     const timer = setTimeout(() => setToast(null), TOAST_MS);
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // ======================================================
-  // AUTHENTICATED API REQUEST
-  // ======================================================
+  const apiRequest = useCallback(
+    async (endpoint, options = {}) => {
+      const token = getAdminToken();
+      if (!token) {
+        logoutAdmin(navigate);
+        throw new Error("Admin token missing. Please log in again.");
+      }
 
-  const apiRequest = useCallback(async (endpoint, options = {}) => {
-    const token = localStorage.getItem("adminToken");
+      const headers = {
+        Authorization: `Bearer ${token}`,
+        ...options.headers,
+      };
 
-    if (!token) {
-      throw new Error("Admin token missing. Please log in again.");
-    }
+      if (options.body && !headers["Content-Type"]) {
+        headers["Content-Type"] = "application/json";
+      }
 
-    const headers = {
-      Authorization: `Bearer ${token}`,
-      ...options.headers,
-    };
+      const response = await fetch(`${API_BASE}${endpoint}`, {
+        ...options,
+        headers,
+      });
 
-    if (options.body && !headers["Content-Type"]) {
-      headers["Content-Type"] = "application/json";
-    }
+      let data = {};
+      try {
+        data = await response.json();
+      } catch {
+        data = {};
+      }
 
-    const response = await fetch(`${API_BASE}${endpoint}`, {
-      ...options,
-      headers,
-    });
+      if (response.status === 401) {
+        logoutAdmin(navigate);
+        throw new Error("Admin session expired. Please log in again.");
+      }
 
-    let data = {};
+      if (response.status === 403) {
+        throw new Error("You do not have permission to perform this action.");
+      }
 
-    try {
-      data = await response.json();
-    } catch {
-      data = {};
-    }
+      if (!response.ok) {
+        throw new Error(
+          data.error ||
+            data.message ||
+            `Request failed with status ${response.status}.`
+        );
+      }
 
-    if (response.status === 401) {
-      localStorage.removeItem("adminToken");
-      localStorage.removeItem("bgmi_admin_logged_in");
-      window.location.href = LOGIN_PATH;
-      throw new Error("Admin session expired. Please log in again.");
-    }
-
-    if (response.status === 403) {
-      throw new Error("You do not have permission to perform this action.");
-    }
-
-    if (!response.ok) {
-      throw new Error(
-        data.error ||
-          data.message ||
-          `Request failed with status ${response.status}.`
-      );
-    }
-
-    return data;
-  }, []);
-
-  // ======================================================
-  // LOAD ALL CHATS
-  // mode: "initial" | "manual" | "poll"
-  // ======================================================
+      return data;
+    },
+    [navigate]
+  );
 
   const loadChats = useCallback(
     async (mode = "poll") => {
+      if (navigator.onLine === false) {
+        setLoading(false);
+        setRefreshing(false);
+        setConnected(false);
+        return;
+      }
+
       try {
         if (mode === "initial") setLoading(true);
         if (mode === "manual") setRefreshing(true);
 
         const data = await apiRequest("/api/admin/support/chats");
-
         const chatList = Array.isArray(data.chats)
           ? data.chats
           : Array.isArray(data.data)
-            ? data.data
-            : [];
+          ? data.data
+          : [];
 
         setChats(chatList);
 
-        // Keep the selected chat's information up to date
         setActiveChat((previous) => {
           if (!previous) return previous;
-
           const updatedChat = chatList.find(
             (chat) => String(chat.id) === String(previous.id)
           );
-
           return updatedChat || previous;
         });
 
         connectedRef.current = true;
         setConnected(true);
       } catch (err) {
-        console.error("Admin support chats error:", err);
-
         const wasConnected = connectedRef.current;
         connectedRef.current = false;
         setConnected(false);
 
-        // Avoid spamming the same error on every polling cycle
         if (mode !== "poll" || wasConnected) {
           notify("error", err.message || "Unable to load support chats.");
         }
@@ -311,32 +291,23 @@ const AdminSupport = () => {
     [apiRequest, notify]
   );
 
-  // ======================================================
-  // INITIAL LOAD + CHAT LIST POLLING
-  // ======================================================
-
   useEffect(() => {
     if (!hasToken) {
       setLoading(false);
-      return undefined;
+      return;
     }
-
     loadChats("initial");
-
-    const interval = setInterval(() => {
-      if (!document.hidden) loadChats("poll");
-    }, CHAT_POLL_MS);
-
-    return () => clearInterval(interval);
   }, [hasToken, loadChats]);
 
-  // ======================================================
-  // LOAD SELECTED CHAT MESSAGES
-  // ======================================================
+  useVisibilityPolling(
+    () => loadChats("poll"),
+    CHAT_POLL_MS,
+    hasToken && isOnline
+  );
 
   const loadMessages = useCallback(
     async (chatId, showLoading = false) => {
-      if (!chatId) return;
+      if (!chatId || navigator.onLine === false) return;
 
       try {
         if (showLoading) setMessagesLoading(true);
@@ -345,19 +316,16 @@ const AdminSupport = () => {
           `/api/admin/support/chats/${encodeURIComponent(chatId)}/messages`
         );
 
-        // Ignore the response if the admin already opened another chat
         if (activeIdRef.current !== String(chatId)) return;
 
         const messageList = Array.isArray(data.messages)
           ? data.messages
           : Array.isArray(data.data)
-            ? data.data
-            : [];
+          ? data.data
+          : [];
 
         setMessages(messageList);
       } catch (err) {
-        console.error("Support messages error:", err);
-
         if (showLoading) {
           notify("error", err.message || "Unable to load messages.");
         }
@@ -368,35 +336,26 @@ const AdminSupport = () => {
     [apiRequest, notify]
   );
 
-  // ======================================================
-  // SELECTED CHAT MESSAGE POLLING
-  // ======================================================
-
   useEffect(() => {
     if (!activeChat?.id) {
       setMessages([]);
       return undefined;
     }
-
-    const chatId = activeChat.id;
-
-    loadMessages(chatId, true);
-
-    const interval = setInterval(() => {
-      if (!document.hidden) loadMessages(chatId, false);
-    }, MESSAGE_POLL_MS);
-
-    return () => clearInterval(interval);
+    loadMessages(activeChat.id, true);
+    return undefined;
   }, [activeChat?.id, loadMessages]);
 
-  // ======================================================
-  // MARK PLAYER MESSAGES AS READ
-  // (also runs when new messages arrive in the open chat)
-  // ======================================================
+  useVisibilityPolling(
+    () => {
+      if (activeChat?.id) loadMessages(activeChat.id, false);
+    },
+    MESSAGE_POLL_MS,
+    Boolean(activeChat?.id) && isOnline
+  );
 
   const markMessagesRead = useCallback(
     async (chatId) => {
-      if (!chatId) return;
+      if (!chatId || navigator.onLine === false) return;
 
       try {
         await apiRequest(
@@ -417,8 +376,8 @@ const AdminSupport = () => {
             ? { ...previous, admin_unread_count: 0 }
             : previous
         );
-      } catch (err) {
-        console.error("Mark messages read error:", err);
+      } catch {
+        // non-blocking read receipt
       }
     },
     [apiRequest]
@@ -431,12 +390,6 @@ const AdminSupport = () => {
       markMessagesRead(activeChat.id);
     }
   }, [activeChat?.id, activeUnread, markMessagesRead]);
-
-  // ======================================================
-  // AUTO SCROLL
-  // Only when the chat changes or new messages arrive, so
-  // polling never pulls the admin away from older messages.
-  // ======================================================
 
   useEffect(() => {
     const chatId = activeChat?.id ? String(activeChat.id) : "";
@@ -455,13 +408,8 @@ const AdminSupport = () => {
     scrollStateRef.current = { chatId, count: messages.length };
   }, [messages, activeChat?.id]);
 
-  // ======================================================
-  // SELECT / CLOSE CHAT
-  // ======================================================
-
   const selectChat = (chat) => {
     if (String(activeChat?.id) === String(chat.id)) return;
-
     setActiveChat(chat);
     setMessages([]);
     setMessage("");
@@ -473,15 +421,14 @@ const AdminSupport = () => {
     setMessage("");
   };
 
-  // ======================================================
-  // SEND ADMIN MESSAGE
-  // ======================================================
-
   const sendMessage = async (event) => {
     event.preventDefault();
+    if (!isOnline) {
+      notify("error", "Offline mode — reconnect to send support replies.");
+      return;
+    }
 
     const text = message.trim();
-
     if (!text || sending || !activeChat?.id) return;
 
     const chatId = activeChat.id;
@@ -505,7 +452,6 @@ const AdminSupport = () => {
             const exists = previous.some(
               (item) => String(item.id) === String(newMessage.id)
             );
-
             return exists ? previous : [...previous, newMessage];
           });
         } else {
@@ -516,19 +462,13 @@ const AdminSupport = () => {
       }
 
       await loadChats("poll");
-
       inputRef.current?.focus();
     } catch (err) {
-      console.error("Send support message error:", err);
       notify("error", err.message || "Unable to send the message.");
     } finally {
       setSending(false);
     }
   };
-
-  // ======================================================
-  // DERIVED DATA
-  // ======================================================
 
   const sortedChats = useMemo(
     () =>
@@ -541,8 +481,7 @@ const AdminSupport = () => {
   );
 
   const filteredChats = useMemo(() => {
-    const searchText = search.trim().toLowerCase();
-
+    const searchText = debouncedSearch.trim().toLowerCase();
     if (!searchText) return sortedChats;
 
     return sortedChats.filter(
@@ -551,7 +490,7 @@ const AdminSupport = () => {
         getUserEmail(chat).toLowerCase().includes(searchText) ||
         String(chat.last_message || "").toLowerCase().includes(searchText)
     );
-  }, [sortedChats, search]);
+  }, [sortedChats, debouncedSearch]);
 
   const totalUnread = useMemo(
     () =>
@@ -562,205 +501,170 @@ const AdminSupport = () => {
     [chats]
   );
 
-  // ======================================================
-  // LOGIN CHECK
-  // ======================================================
-
   if (!hasToken) {
     return (
-      <main className="admin-support-page">
-        <div className="admin-support-login-error">
-          <div className="admin-support-error-icon">🔒</div>
-          <h2>Admin Login Required</h2>
-          <p>Please log in to your admin panel to view support chats.</p>
-          <button
-            type="button"
-            className="admin-support-refresh"
-            onClick={() => {
-              window.location.href = LOGIN_PATH;
-            }}
-          >
-            Go to Login
-          </button>
-        </div>
-      </main>
-    );
-  }
-
-  // ======================================================
-  // LOADING SCREEN
-  // ======================================================
-
-  if (loading) {
-    return (
-      <main className="admin-support-page">
-        <div className="admin-support-loading">
-          <div className="admin-support-spinner"></div>
-          <p>Loading support chats...</p>
-        </div>
-      </main>
-    );
-  }
-
-  // ======================================================
-  // MAIN UI
-  // ======================================================
-
-  return (
-    <main className="admin-support-page">
-      {/* IN-APP TOAST */}
-      {toast && (
-        <div
-          className={`admin-support-toast ${toast.type}`}
-          key={toast.id}
-          role={toast.type === "error" ? "alert" : "status"}
-        >
-          <span className="admin-support-toast-icon">
-            {toast.type === "error" ? "!" : "✓"}
-          </span>
-
-          <span className="admin-support-toast-text">{toast.text}</span>
-
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            aria-label="Dismiss notification"
-          >
-            ×
-          </button>
-        </div>
-      )}
-
-      <div className="admin-support-container">
-        {/* PAGE HEADER */}
-
-        <div className="admin-support-header">
-          <div>
-            <span className="admin-support-label">
-              <i />
-              BGMI ESPORTS ADMIN PANEL
-            </span>
-
-            <h1>
-              LIVE CHAT <span>SUPPORT</span>
-            </h1>
-
-            <p>Manage player conversations and respond to support requests.</p>
-          </div>
-
-          <div className="admin-support-header-actions">
-            <div
-              className={`admin-support-connection ${
-                connected ? "online" : "offline"
-              }`}
-            >
-              <span />
-              {connected ? "Connected" : "Reconnecting..."}
-            </div>
-
-            {totalUnread > 0 && (
-              <div className="admin-support-unread-chip">
-                {totalUnread} unread
-              </div>
-            )}
-
+      <div className="page ca-sup-page">
+        <div className="ca-panel ca-empty-state">
+          <h4>Admin Login Required</h4>
+          <p>Sign in with your administrator credentials to view support tickets.</p>
+          <div style={{ marginTop: 16 }}>
             <button
               type="button"
-              className="admin-support-refresh"
-              onClick={() => loadChats("manual")}
-              disabled={refreshing}
+              className="btn-primary"
+              onClick={() => logoutAdmin(navigate)}
             >
-              <b className={refreshing ? "admin-support-spin" : ""}>↻</b>
-              {refreshing ? "Refreshing..." : "Refresh Chats"}
+              Go to Login
             </button>
           </div>
         </div>
+      </div>
+    );
+  }
 
-        {/* CHAT LAYOUT */}
-
+  return (
+    <div className="page ca-sup-page">
+      {toast && (
         <div
-          className={`admin-support-layout ${activeChat ? "has-active" : ""}`}
+          className={`ca-toast ${
+            toast.type === "error" ? "ca-toast--error" : "ca-toast--success"
+          }`}
+          role={toast.type === "error" ? "alert" : "status"}
         >
-          {/* LEFT: USER LIST */}
+          {toast.text}
+        </div>
+      )}
 
-          <aside className="admin-chat-list">
-            <div className="admin-chat-list-header">
-              <div>
-                <h2>All Conversations</h2>
-                <p>Player support inbox</p>
+      <div className="page-header">
+        <div>
+          <h2 className="page-title">Support Desk</h2>
+          <p className="page-subtitle">
+            Manage player support conversations and resolve account, deposit, or match queries.
+          </p>
+        </div>
+
+        <div className="page-header-actions">
+          <span
+            className={`ca-badge ${
+              connected && isOnline ? "ca-badge--success" : "ca-badge--warning"
+            }`}
+          >
+            {connected && isOnline ? "Connected" : "Reconnecting"}
+          </span>
+
+          <button
+            type="button"
+            className="btn-refresh"
+            onClick={() => loadChats("manual")}
+            disabled={refreshing || !isOnline}
+          >
+            <IconRefresh size={15} />
+            <span>{refreshing ? "Refreshing..." : "Refresh Chats"}</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="stat-grid">
+        <CardStat
+          label="Total Threads"
+          value={chats.length}
+          subtitle="Active player conversations"
+          accent="crimson"
+          icon={IconChat}
+        />
+        <CardStat
+          label="Unread Messages"
+          value={totalUnread}
+          subtitle="Awaiting admin reply"
+          accent={totalUnread > 0 ? "amber" : "green"}
+          icon={IconAlert}
+        />
+        <CardStat
+          label="Filtered Inbox"
+          value={filteredChats.length}
+          subtitle={activeChat ? `Open: ${getUserName(activeChat)}` : "Select a thread"}
+          accent="green"
+          icon={IconUsers}
+        />
+      </div>
+
+      {loading ? (
+        <div className="ca-panel">
+          <div className="ca-skeleton ca-skeleton-row" />
+          <div className="ca-skeleton ca-skeleton-row" />
+          <div className="ca-skeleton ca-skeleton-row" />
+        </div>
+      ) : (
+        <div className={`ca-sup-layout ${activeChat ? "has-active" : ""}`}>
+          <aside className="ca-sup-sidebar">
+            <div className="ca-sup-sidebar-head">
+              <h3>Inbox ({chats.length})</h3>
+              <div className="ca-search-box" style={{ maxWidth: "none" }}>
+                <span className="ca-search-icon">
+                  <IconSearch size={15} />
+                </span>
+                <input
+                  type="text"
+                  className="ca-search-input"
+                  placeholder="Search player, email, message..."
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  aria-label="Search conversations"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    className="ca-search-clear"
+                    onClick={() => setSearch("")}
+                    aria-label="Clear search"
+                  >
+                    <IconClose size={14} />
+                  </button>
+                )}
               </div>
-
-              <span className="admin-chat-total">{chats.length}</span>
             </div>
 
-            <div className="admin-chat-search">
-              <span>⌕</span>
-
-              <input
-                type="text"
-                placeholder="Search player, email or message..."
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                aria-label="Search conversations"
-              />
-
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch("")}
-                  aria-label="Clear search"
-                >
-                  ×
-                </button>
-              )}
-            </div>
-
-            <div className="admin-chat-users">
+            <div className="ca-sup-list">
               {filteredChats.length === 0 ? (
-                <div className="admin-chat-list-empty">
-                  <span>💬</span>
+                <div className="ca-empty-state">
+                  <h4>No Conversations</h4>
                   <p>
                     {search
-                      ? "No matching conversations found."
-                      : "No support conversations yet."}
+                      ? "No matching support threads found."
+                      : "Player support chats will appear here."}
                   </p>
                 </div>
               ) : (
                 filteredChats.map((chat) => {
                   const userName = getUserName(chat);
                   const unread = Number(chat.admin_unread_count) || 0;
+                  const isActive =
+                    String(activeChat?.id) === String(chat.id);
 
                   return (
                     <button
                       type="button"
                       key={chat.id}
-                      className={`admin-chat-user ${
-                        String(activeChat?.id) === String(chat.id)
-                          ? "active"
-                          : ""
-                      } ${unread > 0 ? "unread" : ""}`}
+                      className={`ca-sup-thread ${isActive ? "active" : ""} ${
+                        unread > 0 ? "unread" : ""
+                      }`}
                       onClick={() => selectChat(chat)}
                     >
                       <UserAvatar chat={chat} name={userName} />
-
-                      <div className="admin-user-info">
-                        <p className="admin-user-name">{userName}</p>
-
-                        <p className="admin-user-last-message">
-                          {chat.last_message || "No messages yet"}
-                        </p>
-                      </div>
-
-                      <div className="admin-chat-meta">
-                        <span className="admin-chat-time">
-                          {formatListTime(chat.last_message_at)}
-                        </span>
-
-                        {unread > 0 && (
-                          <span className="admin-unread-badge">
-                            {unread > 99 ? "99+" : unread}
+                      <div className="ca-sup-thread-body">
+                        <div className="ca-sup-thread-top">
+                          <strong>{userName}</strong>
+                          <span className="tabular-nums">
+                            {formatListTime(chat.last_message_at)}
                           </span>
-                        )}
+                        </div>
+                        <div className="ca-sup-thread-bottom">
+                          <p>{chat.last_message || "No messages yet"}</p>
+                          {unread > 0 && (
+                            <span className="ca-sup-unread tabular-nums">
+                              {unread > 99 ? "99+" : unread}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </button>
                   );
@@ -769,74 +673,53 @@ const AdminSupport = () => {
             </div>
           </aside>
 
-          {/* RIGHT: CHAT WINDOW */}
-
-          <section className="admin-chat-window">
+          <section className="ca-sup-window">
             {!activeChat ? (
-              <div className="admin-chat-empty">
-                <div className="admin-chat-empty-icon">💬</div>
-                <h2>Select a Conversation</h2>
+              <div className="ca-empty-state ca-sup-placeholder">
+                <h4>Select a Conversation</h4>
                 <p>
-                  Select a player from the list to view messages and reply to
-                  their support request.
+                  Choose a player from the inbox to inspect attachment images and send a reply.
                 </p>
               </div>
             ) : (
               <>
-                {/* CHAT HEADER */}
-
-                <div className="admin-chat-header">
-                  <div className="admin-chat-user-info">
+                <div className="ca-sup-chat-head">
+                  <div className="ca-sup-chat-user">
                     <button
                       type="button"
-                      className="admin-chat-back"
+                      className="btn-secondary ca-sup-back-btn"
                       onClick={closeChat}
                       aria-label="Back to conversations"
                     >
-                      ←
+                      Back
                     </button>
-
                     <UserAvatar
                       chat={activeChat}
                       name={getUserName(activeChat)}
                     />
-
                     <div>
                       <h3>{getUserName(activeChat)}</h3>
                       <p>
-                        {getUserEmail(activeChat) || "Player Support Chat"}
+                        {getUserEmail(activeChat) || "Player Support Ticket"}
                       </p>
                     </div>
                   </div>
-
-                  <div
-                    className={`admin-support-live-status ${
-                      connected ? "" : "offline"
-                    }`}
-                  >
-                    <span></span>
-                    {connected ? "Live" : "Offline"}
-                  </div>
                 </div>
 
-                {/* MESSAGE BODY */}
-
-                <div className="admin-chat-body">
+                <div className="ca-sup-messages">
                   {messagesLoading ? (
-                    <div className="admin-chat-message-loading">
-                      <span className="admin-support-spinner small" />
-                      Loading messages...
+                    <div className="ca-panel" style={{ border: "none" }}>
+                      <div className="ca-skeleton ca-skeleton-row" />
+                      <div className="ca-skeleton ca-skeleton-row" />
                     </div>
                   ) : messages.length === 0 ? (
-                    <div className="admin-chat-no-messages">
-                      <span>👋</span>
-                      <h3>Start the conversation</h3>
-                      <p>There are no messages in this conversation yet.</p>
+                    <div className="ca-empty-state">
+                      <h4>Start Conversation</h4>
+                      <p>No messages in this thread yet.</p>
                     </div>
                   ) : (
                     messages.map((item, index) => {
                       const isAdmin = item.sender_type === "admin";
-
                       const currentDate = parseDate(item.created_at);
                       const previousDate = parseDate(
                         messages[index - 1]?.created_at
@@ -844,47 +727,52 @@ const AdminSupport = () => {
 
                       const showDay =
                         currentDate &&
-                        (!previousDate || !isSameDay(currentDate, previousDate));
+                        (!previousDate ||
+                          !isSameDay(currentDate, previousDate));
+
+                      const safeAttachmentUrl = isSafeImageUrl(item.image_url)
+                        ? item.image_url
+                        : "";
 
                       return (
                         <div key={item.id}>
                           {showDay && (
-                            <div className="admin-day-divider">
+                            <div className="ca-sup-day-divider">
                               <span>{formatDay(item.created_at)}</span>
                             </div>
                           )}
 
                           <div
-                            className={`admin-message-row ${
-                              isAdmin
-                                ? "admin-message-right"
-                                : "admin-message-left"
+                            className={`ca-sup-msg-row ${
+                              isAdmin ? "admin" : "player"
                             }`}
                           >
-                            <div className="admin-message-content">
-                              <div className="admin-message-name">
-                                {isAdmin ? "You" : getUserName(activeChat)}
+                            <div className="ca-sup-msg-card">
+                              <div className="ca-sup-msg-sender">
+                                {isAdmin
+                                  ? "Crimson Arena Admin"
+                                  : getUserName(activeChat)}
                               </div>
 
-                              <div className="admin-message-bubble">
-                                {item.image_url && (
+                              <div className="ca-sup-msg-bubble">
+                                {safeAttachmentUrl && (
                                   <a
-                                    href={item.image_url}
+                                    href={safeAttachmentUrl}
                                     target="_blank"
-                                    rel="noreferrer"
+                                    rel="noopener noreferrer"
                                   >
                                     <img
-                                      src={item.image_url}
+                                      src={safeAttachmentUrl}
                                       alt="Player attachment"
-                                      className="admin-message-image"
+                                      referrerPolicy="no-referrer"
+                                      className="ca-sup-msg-img"
                                     />
                                   </a>
                                 )}
-
                                 {item.message && <p>{item.message}</p>}
                               </div>
 
-                              <div className="admin-message-time">
+                              <div className="ca-sup-msg-time tabular-nums">
                                 {formatTime(item.created_at)}
                               </div>
                             </div>
@@ -893,47 +781,39 @@ const AdminSupport = () => {
                       );
                     })
                   )}
-
                   <div ref={messagesEndRef} />
                 </div>
 
-                {/* MESSAGE INPUT */}
-
-                <form
-                  className="admin-chat-input-area"
-                  onSubmit={sendMessage}
-                >
+                <form className="ca-sup-composer" onSubmit={sendMessage}>
                   <input
                     ref={inputRef}
                     type="text"
+                    className="ca-input"
                     value={message}
                     onChange={(event) => setMessage(event.target.value)}
-                    placeholder="Type your reply to the player..."
+                    placeholder={
+                      isOnline
+                        ? "Type your reply to the player..."
+                        : "Offline — reconnect to send replies"
+                    }
                     maxLength={MAX_MESSAGE_LENGTH}
-                    disabled={sending}
+                    disabled={sending || !isOnline}
                     aria-label="Reply message"
                   />
-
-                  <button type="submit" disabled={!message.trim() || sending}>
-                    {sending ? "SENDING..." : "SEND ➤"}
+                  <button
+                    type="submit"
+                    className="btn-primary"
+                    disabled={!message.trim() || sending || !isOnline}
+                  >
+                    {sending ? "Sending..." : "Send"}
                   </button>
                 </form>
-
-                <div className="admin-chat-footer">
-                  <span>Press Enter or click Send to reply</span>
-
-                  {message.length > MAX_MESSAGE_LENGTH * 0.8 && (
-                    <span className="admin-chat-counter">
-                      {message.length}/{MAX_MESSAGE_LENGTH}
-                    </span>
-                  )}
-                </div>
               </>
             )}
           </section>
         </div>
-      </div>
-    </main>
+      )}
+    </div>
   );
 };
 

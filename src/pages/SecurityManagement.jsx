@@ -1,116 +1,114 @@
-
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import CardStat from "../components/CardStat";
+import {
+  IconAlert,
+  IconClose,
+  IconRefresh,
+  IconSearch,
+  IconSessions,
+  IconShield,
+  IconUsers,
+} from "../components/Icons";
+import { getAdminAuthApiBase, getAdminToken, logoutAdmin } from "../utils/auth";
+import { useOnlineStatus } from "../utils/pwa";
+import { formatIST, useDebounce } from "../utils/security";
 import "./SecurityManagement.css";
 
-const API_BASE = import.meta.env.DEV
-  ? "http://localhost:5004/api/admin"
-  : "https://bgmi-admin-dashboard-server-5004.onrender.com/api/admin";
+const API_BASE =
+  window.location.hostname === "localhost" ||
+  window.location.hostname === "127.0.0.1"
+    ? "http://localhost:5004/api/admin"
+    : "https://bgmi-admin-dashboard-server-5004.onrender.com/api/admin";
 
-const ADMIN_AUTH_API = import.meta.env.DEV
-  ? "http://localhost:5000/admin"
-  : "https://admin-login-server-5000.onrender.com/admin";
+const ADMIN_AUTH_API = `${getAdminAuthApiBase()}/admin`;
+
+const PAGE_SIZE = 25;
 
 function SecurityManagement() {
+  const navigate = useNavigate();
+  const isOnline = useOnlineStatus();
+
   const [users, setUsers] = useState([]);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebounce(search, 200);
   const [statusFilter, setStatusFilter] = useState("all");
+  const [page, setPage] = useState(1);
 
   const [loading, setLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState("");
   const [sessionRevoking, setSessionRevoking] = useState(false);
 
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
   const [toast, setToast] = useState(null);
 
-  // DEVICE MANAGEMENT
   const [expandedProfile, setExpandedProfile] = useState("");
   const [devicesByProfile, setDevicesByProfile] = useState({});
   const [deviceLoading, setDeviceLoading] = useState("");
   const [deviceActionLoading, setDeviceActionLoading] = useState("");
 
-  // CUSTOM DIALOG
   const [dialog, setDialog] = useState(null);
   const [dialogReason, setDialogReason] = useState("");
   const [dialogPermanent, setDialogPermanent] = useState(false);
   const [dialogLoading, setDialogLoading] = useState(false);
-
-  // =====================================================
-  // NOTIFICATIONS
-  // =====================================================
 
   const showToast = (message, type = "success") => {
     setToast({ message, type, id: Date.now() });
   };
 
   useEffect(() => {
-    if (!toast) return;
-
+    if (!toast) return undefined;
     const timer = setTimeout(() => setToast(null), 4200);
     return () => clearTimeout(timer);
   }, [toast]);
 
-  useEffect(() => {
-    if (!success && !error) return;
+  const apiRequest = useCallback(
+    async (url, options = {}) => {
+      const token = getAdminToken();
+      if (!token) {
+        logoutAdmin(navigate);
+        throw new Error("Admin token not found. Please login again.");
+      }
 
-    const timer = setTimeout(() => {
-      setSuccess("");
-      setError("");
-    }, 6000);
+      const response = await fetch(`${API_BASE}${url}`, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          ...options.headers,
+        },
+      });
 
-    return () => clearTimeout(timer);
-  }, [success, error]);
+      const data = await response.json().catch(() => ({}));
 
-  // =====================================================
-  // AUTH HELPERS
-  // =====================================================
+      if (response.status === 401 || response.status === 403) {
+        logoutAdmin(navigate);
+        throw new Error("Admin authentication failed. Please login again.");
+      }
 
-  const getToken = () => localStorage.getItem("adminToken");
+      if (!response.ok || data.success === false) {
+        throw new Error(data.message || data.error || "Request failed.");
+      }
 
-  const apiRequest = useCallback(async (url, options = {}) => {
-    const token = getToken();
-
-    if (!token) {
-      throw new Error("Admin token not found. Please login again.");
-    }
-
-    const response = await fetch(`${API_BASE}${url}`, {
-      ...options,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-        ...options.headers,
-      },
-    });
-
-    const data = await response.json().catch(() => ({}));
-
-    if (response.status === 401 || response.status === 403) {
-      throw new Error("Admin authentication failed. Please login again.");
-    }
-
-    if (!response.ok || data.success === false) {
-      throw new Error(data.message || data.error || "Request failed.");
-    }
-
-    return data;
-  }, []);
-
-  // =====================================================
-  // LOAD USERS
-  // =====================================================
+      return data;
+    },
+    [navigate]
+  );
 
   const loadUsers = useCallback(async () => {
+    if (navigator.onLine === false) {
+      setError("Offline mode — reconnect to load player security records.");
+      return;
+    }
+
     setLoading(true);
     setError("");
 
     try {
       const data = await apiRequest("/users");
-
       if (!Array.isArray(data.users)) {
         throw new Error("Invalid users response from server.");
       }
-
       setUsers(data.users);
     } catch (err) {
       setError(err.message || "Unable to load players.");
@@ -123,12 +121,8 @@ function SecurityManagement() {
     loadUsers();
   }, [loadUsers]);
 
-  // =====================================================
-  // LOAD PLAYER DEVICES
-  // =====================================================
-
   const loadPlayerDevices = async (profileId) => {
-    if (!profileId) return;
+    if (!profileId || !isOnline) return;
 
     setDeviceLoading(profileId);
     setError("");
@@ -137,11 +131,9 @@ function SecurityManagement() {
       const data = await apiRequest(
         `/users/${encodeURIComponent(profileId)}/devices`
       );
-
       if (!Array.isArray(data.devices)) {
         throw new Error("Invalid devices response from server.");
       }
-
       setDevicesByProfile((previous) => ({
         ...previous,
         [profileId]: data.devices,
@@ -155,53 +147,43 @@ function SecurityManagement() {
 
   const toggleDevices = async (profileId) => {
     if (!profileId) return;
-
     if (expandedProfile === profileId) {
       setExpandedProfile("");
       return;
     }
-
     setExpandedProfile(profileId);
     setDialog(null);
-
     await loadPlayerDevices(profileId);
   };
 
-  // =====================================================
-  // CUSTOM DIALOG HELPERS
-  // =====================================================
-
   const closeDialog = () => {
     if (dialogLoading) return;
-
     setDialog(null);
     setDialogReason("");
     setDialogPermanent(false);
   };
 
   const openDialog = (type, payload = {}) => {
+    if (!isOnline) {
+      showToast("Offline mode — connect to execute security actions.", "error");
+      return;
+    }
     setError("");
-    setSuccess("");
     setDialogReason("");
     setDialogPermanent(false);
     setDialog({ type, ...payload });
   };
 
-  // =====================================================
-  // REVOKE ALL ADMIN SESSIONS
-  // =====================================================
-
   const revokeAllAdminSessions = async () => {
-    const token = getToken();
-
+    if (!isOnline) return;
+    const token = getAdminToken();
     if (!token) {
-      setError("Admin token not found. Please login again.");
+      logoutAdmin(navigate);
       return;
     }
 
     setSessionRevoking(true);
     setError("");
-    setSuccess("");
 
     try {
       const response = await fetch(`${ADMIN_AUTH_API}/logout-all`, {
@@ -213,22 +195,11 @@ function SecurityManagement() {
       });
 
       const data = await response.json().catch(() => ({}));
-
       if (!response.ok || data.success === false) {
-        throw new Error(
-          data.message || "Unable to revoke admin sessions."
-        );
+        throw new Error(data.message || "Unable to revoke admin sessions.");
       }
 
-      showToast(
-        data.message || "All admin sessions revoked successfully.",
-        "success"
-      );
-
-      localStorage.removeItem("adminToken");
-      localStorage.removeItem("bgmi_admin_logged_in");
-
-      window.location.href = "/admin-login";
+      logoutAdmin(navigate);
     } catch (err) {
       setError(err.message || "Session revocation failed.");
     } finally {
@@ -236,20 +207,14 @@ function SecurityManagement() {
     }
   };
 
-  // =====================================================
-  // DEVICE BAN
-  // =====================================================
-
   const submitDeviceBan = async (user, device) => {
     const profileId = user.profile_id;
-
     if (!profileId || !device.installation_id) {
       setError("Player ID or installation ID is missing.");
       return;
     }
 
     const reason = dialogReason.trim();
-
     if (!reason) {
       setError("Device ban reason is required.");
       return;
@@ -260,7 +225,6 @@ function SecurityManagement() {
     setDeviceActionLoading(device.installation_id);
     setDialogLoading(true);
     setError("");
-    setSuccess("");
 
     try {
       const data = await apiRequest("/devices/ban", {
@@ -294,10 +258,6 @@ function SecurityManagement() {
     }
   };
 
-  // =====================================================
-  // DEVICE UNBAN
-  // =====================================================
-
   const unbanDevice = async (user, device) => {
     if (!device.ban_id) {
       setError("Device ban ID is missing.");
@@ -315,7 +275,6 @@ function SecurityManagement() {
       );
 
       showToast(data.message || "Device unbanned successfully.", "success");
-
       setDialog(null);
       await loadPlayerDevices(user.profile_id);
     } catch (err) {
@@ -326,29 +285,21 @@ function SecurityManagement() {
     }
   };
 
-  // =====================================================
-  // ACCOUNT SECURITY ACTIONS
-  // =====================================================
-
   const performAction = async (user, action) => {
     const profileId = user.profile_id;
-
     if (!profileId) {
       setError("Player Profile ID is missing.");
       return;
     }
 
     const reason = dialogReason.trim();
-
-    if (action === "suspend" || action === "ban") {
-      if (!reason) {
-        setError(
-          action === "suspend"
-            ? "Suspension reason is required."
-            : "Permanent ban reason is required."
-        );
-        return;
-      }
+    if ((action === "suspend" || action === "ban") && !reason) {
+      setError(
+        action === "suspend"
+          ? "Suspension reason is required."
+          : "Permanent ban reason is required."
+      );
+      return;
     }
 
     const endpoint =
@@ -361,16 +312,13 @@ function SecurityManagement() {
     setActionLoading(`${profileId}-${action}`);
     setDialogLoading(true);
     setError("");
-    setSuccess("");
 
     try {
       const data = await apiRequest(endpoint, {
         method: "POST",
         body: JSON.stringify({
           reason:
-            action === "unsuspend"
-              ? "Account reactivated by admin"
-              : reason,
+            action === "unsuspend" ? "Account reactivated by admin" : reason,
         }),
       });
 
@@ -383,7 +331,6 @@ function SecurityManagement() {
       setDialogReason("");
 
       await loadUsers();
-
       if (devicesByProfile[profileId]) {
         await loadPlayerDevices(profileId);
       }
@@ -395,12 +342,8 @@ function SecurityManagement() {
     }
   };
 
-  // =====================================================
-  // EXECUTE CUSTOM DIALOG ACTION
-  // =====================================================
-
   const executeDialog = async () => {
-    if (!dialog || dialogLoading) return;
+    if (!dialog || dialogLoading || !isOnline) return;
 
     if (dialog.type === "revoke") {
       setDialog(null);
@@ -408,8 +351,11 @@ function SecurityManagement() {
       return;
     }
 
-    if (dialog.type === "suspend" || dialog.type === "ban" ||
-        dialog.type === "unsuspend") {
+    if (
+      dialog.type === "suspend" ||
+      dialog.type === "ban" ||
+      dialog.type === "unsuspend"
+    ) {
       await performAction(dialog.user, dialog.type);
       return;
     }
@@ -424,14 +370,9 @@ function SecurityManagement() {
     }
   };
 
-  // =====================================================
-  // SEARCH AND FILTER
-  // =====================================================
-
   const filteredUsers = useMemo(() => {
+    const query = debouncedSearch.trim().toLowerCase();
     return users.filter((user) => {
-      const query = search.trim().toLowerCase();
-
       const matchesSearch =
         !query ||
         String(user.username || "").toLowerCase().includes(query) ||
@@ -439,43 +380,32 @@ function SecurityManagement() {
         String(user.email || "").toLowerCase().includes(query);
 
       const status = String(user.account_status || "active").toLowerCase();
-
-      const matchesStatus =
-        statusFilter === "all" || status === statusFilter;
+      const matchesStatus = statusFilter === "all" || status === statusFilter;
 
       return matchesSearch && matchesStatus;
     });
-  }, [users, search, statusFilter]);
+  }, [users, debouncedSearch, statusFilter]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, statusFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredUsers.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paginatedUsers = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredUsers.slice(start, start + PAGE_SIZE);
+  }, [filteredUsers, safePage]);
 
   const activeCount = users.filter(
     (u) => String(u.account_status || "active").toLowerCase() === "active"
   ).length;
-
   const suspendedCount = users.filter(
     (u) => String(u.account_status || "").toLowerCase() === "suspended"
   ).length;
-
   const bannedCount = users.filter(
     (u) => String(u.account_status || "").toLowerCase() === "banned"
   ).length;
-
-  // =====================================================
-  // HELPERS
-  // =====================================================
-
-  const formatDate = (value) => {
-    if (!value) return "—";
-
-    const date = new Date(value);
-
-    if (Number.isNaN(date.getTime())) return "—";
-
-    return date.toLocaleString("en-IN", {
-      dateStyle: "medium",
-      timeStyle: "short",
-      timeZone: "Asia/Kolkata",
-    });
-  };
 
   const getStatus = (user) =>
     String(user.account_status || "active").toLowerCase();
@@ -483,39 +413,36 @@ function SecurityManagement() {
   const getDeviceStatus = (device) => {
     if (!device.is_banned) return "ACTIVE";
     if (device.is_permanent) return "PERMANENTLY BANNED";
-
     if (
       device.expires_at &&
       new Date(device.expires_at).getTime() <= Date.now()
     ) {
       return "EXPIRED";
     }
-
     return "SUSPENDED";
   };
 
   const dialogTitle = {
-    revoke: "Revoke all admin sessions?",
-    suspend: "Suspend this player?",
-    ban: "Permanently ban this player?",
-    unsuspend: "Reactivate this player?",
-    "device-ban": "Ban this device?",
-    "device-unban": "Unban this device?",
+    revoke: "Revoke All Admin Sessions?",
+    suspend: "Suspend Player Account?",
+    ban: "Permanently Ban Player?",
+    unsuspend: "Reactivate Player Account?",
+    "device-ban": "Ban Registered Device?",
+    "device-unban": "Unban Registered Device?",
   };
 
   const dialogDescription = {
     revoke:
-      "Every admin login session will be revoked. All admins will need to login again.",
+      "Every active admin login session will be invalidated immediately. All administrators will have to sign in again.",
     suspend:
-      "The selected player will be suspended for 30 days. Enter a reason to continue.",
+      "The selected player will be suspended for 30 days. Enter a clear moderation reason.",
     ban:
-      "This is a permanent account ban. The current API does not provide an unban action for permanently banned accounts.",
-    unsuspend:
-      "This player account will be reactivated.",
+      "This issues a permanent account ban. Permanent account bans cannot be reversed from this screen.",
+    unsuspend: "This player account will be restored to active status.",
     "device-ban":
-      "Choose a 30-day or permanent device ban and enter a reason.",
+      "Choose a 30-day or permanent hardware installation ban and enter a reason.",
     "device-unban":
-      "This device will be allowed to register and login again.",
+      "This installation ID will be allowed to authenticate again.",
   };
 
   const dialogNeedsReason =
@@ -523,277 +450,245 @@ function SecurityManagement() {
     dialog?.type === "ban" ||
     dialog?.type === "device-ban";
 
-  // =====================================================
-  // UI
-  // =====================================================
-
   return (
-    <div className="security-page">
-      {/* TOAST */}
+    <div className="page ca-sec-page">
       {toast && (
-        <div className={`security-toast ${toast.type}`} key={toast.id}>
-          <span className="security-toast-icon">
-            {toast.type === "success" ? "✓" : "!"}
-          </span>
-          <span className="security-toast-message">{toast.message}</span>
+        <div
+          className={`ca-toast ${
+            toast.type === "error" ? "ca-toast--error" : "ca-toast--success"
+          }`}
+          role={toast.type === "error" ? "alert" : "status"}
+        >
+          {toast.message}
+        </div>
+      )}
+
+      <div className="page-header">
+        <div>
+          <h2 className="page-title">Security &amp; Anti-Cheat Center</h2>
+          <p className="page-subtitle">
+            Enforce player account suspensions, installation ID bans, and emergency admin token revocation.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          className="btn-refresh"
+          onClick={loadUsers}
+          disabled={loading || !isOnline}
+        >
+          <IconRefresh size={15} />
+          <span>{loading ? "Refreshing..." : "Refresh"}</span>
+        </button>
+      </div>
+
+      {error && (
+        <div className="alert alert-error" role="alert">
+          <IconAlert size={16} />
+          <div style={{ flex: 1 }}>{error}</div>
           <button
             type="button"
-            onClick={() => setToast(null)}
-            aria-label="Close notification"
+            className="ca-icon-btn"
+            onClick={() => setError("")}
+            aria-label="Dismiss error"
           >
-            ×
+            <IconClose size={14} />
           </button>
         </div>
       )}
 
-      {/* HEADER */}
-      <header className="security-header">
-        <div className="security-heading">
-          <div className="security-eyebrow">
-            <span />
-            ESPORTS CONTROL CENTER
+      <section className="ca-panel ca-sec-session-banner">
+        <div className="ca-sec-session-copy">
+          <div className="ca-sec-session-head">
+            <IconSessions size={18} />
+            <h3>Emergency Admin Session Lock</h3>
           </div>
-          <h1>
-            Security <span>Management</span>
-          </h1>
-          <p>
-            Monitor player accounts, registered devices and admin access.
+          <p className="page-subtitle">
+            Revoke all active administrator JWT sessions across all devices if credentials may be compromised.
           </p>
-        </div>
-
-        <button
-          type="button"
-          className="security-refresh-btn"
-          onClick={loadUsers}
-          disabled={loading}
-        >
-          <span className={loading ? "security-spin" : ""}>↻</span>
-          {loading ? "Refreshing..." : "Refresh"}
-        </button>
-      </header>
-
-      {/* ALERTS */}
-      {error && (
-        <div className="security-alert security-error">
-          <span className="security-alert-symbol">!</span>
-          <span>{error}</span>
-          <button type="button" onClick={() => setError("")}>×</button>
-        </div>
-      )}
-
-      {success && (
-        <div className="security-alert security-success">
-          <span className="security-alert-symbol">✓</span>
-          <span>{success}</span>
-          <button type="button" onClick={() => setSuccess("")}>×</button>
-        </div>
-      )}
-
-      {/* ADMIN SESSION SECURITY */}
-      <section className="security-admin-session-card">
-        <div className="security-session-icon">⌑</div>
-        <div className="security-admin-session-info">
-          <div className="security-card-kicker">ADMIN ACCESS CONTROL</div>
-          <h2>Admin Session Security</h2>
-          <p>
-            Revoke all existing admin login sessions if you suspect an admin
-            token has been compromised.
-          </p>
-          <span className="security-session-warning">
-            <i /> All admins will need to login again.
-          </span>
         </div>
         <button
           type="button"
-          className="security-revoke-all-btn"
+          className="btn-danger"
           onClick={() => openDialog("revoke")}
-          disabled={sessionRevoking}
+          disabled={sessionRevoking || !isOnline}
         >
           {sessionRevoking ? "Revoking..." : "Revoke All Sessions"}
         </button>
       </section>
 
-      {/* STATISTICS */}
-      <section className="security-stats">
-        <div className="security-stat-card total">
-          <div className="security-stat-top">
-            <span>TOTAL PLAYERS</span>
-            <i>♟</i>
-          </div>
-          <strong>{users.length}</strong>
-          <small>Registered accounts</small>
+      <div className="stat-grid">
+        <CardStat
+          label="Total Players"
+          value={users.length}
+          subtitle="Registered player profiles"
+          accent="crimson"
+          icon={IconUsers}
+        />
+        <CardStat
+          label="Active Standing"
+          value={activeCount}
+          subtitle="Verified accounts"
+          accent="green"
+          icon={IconShield}
+        />
+        <CardStat
+          label="Suspended"
+          value={suspendedCount}
+          subtitle="30-day restriction"
+          accent="amber"
+          icon={IconAlert}
+        />
+        <CardStat
+          label="Permanently Banned"
+          value={bannedCount}
+          subtitle="Blocked accounts"
+          accent="crimson"
+          icon={IconShield}
+        />
+      </div>
+
+      <div className="ca-toolbar">
+        <div className="ca-search-box">
+          <span className="ca-search-icon">
+            <IconSearch size={16} />
+          </span>
+          <input
+            type="text"
+            className="ca-search-input"
+            placeholder="Search username, Profile ID, or email..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search security directory"
+          />
+          {search && (
+            <button
+              type="button"
+              className="ca-search-clear"
+              onClick={() => setSearch("")}
+              aria-label="Clear search"
+            >
+              <IconClose size={14} />
+            </button>
+          )}
         </div>
 
-        <div className="security-stat-card active-card">
-          <div className="security-stat-top">
-            <span>ACTIVE</span>
-            <i>✓</i>
-          </div>
-          <strong>{activeCount}</strong>
-          <small>Accounts in good standing</small>
+        <select
+          className="ca-select ca-sec-filter-select"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          aria-label="Filter players by status"
+        >
+          <option value="all">All Statuses</option>
+          <option value="active">Active</option>
+          <option value="suspended">Suspended</option>
+          <option value="banned">Banned</option>
+        </select>
+      </div>
+
+      {loading && users.length === 0 ? (
+        <div className="ca-panel">
+          <div className="ca-skeleton ca-skeleton-row" />
+          <div className="ca-skeleton ca-skeleton-row" />
+          <div className="ca-skeleton ca-skeleton-row" />
         </div>
-
-        <div className="security-stat-card suspended-card">
-          <div className="security-stat-top">
-            <span>SUSPENDED</span>
-            <i>Ⅱ</i>
-          </div>
-          <strong>{suspendedCount}</strong>
-          <small>Temporarily restricted</small>
-        </div>
-
-        <div className="security-stat-card banned-card">
-          <div className="security-stat-top">
-            <span>PERMANENTLY BANNED</span>
-            <i>!</i>
-          </div>
-          <strong>{bannedCount}</strong>
-          <small>Restricted accounts</small>
-        </div>
-      </section>
-
-      {/* SEARCH AND FILTER */}
-      <section className="security-toolbar">
-        <div className="security-toolbar-title">
-          <div className="security-card-kicker">PLAYER DATABASE</div>
-          <h2>Account Directory</h2>
-        </div>
-
-        <div className="security-controls">
-          <div className="security-search">
-            <span>⌕</span>
-            <input
-              type="text"
-              placeholder="Search username, Profile ID or email..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch("")}
-                aria-label="Clear search"
-              >
-                ×
-              </button>
-            )}
-          </div>
-
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            aria-label="Filter players by status"
-          >
-            <option value="all">All Players</option>
-            <option value="active">Active</option>
-            <option value="suspended">Suspended</option>
-            <option value="banned">Banned</option>
-          </select>
-        </div>
-      </section>
-
-      {/* PLAYER TABLE */}
-      <section className="security-table-wrapper">
-        <div className="security-table-scroll">
-          <table className="security-table">
+      ) : (
+        <div className="table-container">
+          <table className="data-table ca-sec-table">
             <thead>
               <tr>
                 <th>#</th>
-                <th>PLAYER</th>
-                <th>PROFILE ID</th>
-                <th>EMAIL</th>
-                <th>ACCOUNT STATUS</th>
-                <th>SUSPENSION EXPIRY</th>
-                <th>REASON</th>
-                <th>ACTIONS</th>
+                <th>Player</th>
+                <th>Profile ID</th>
+                <th>Email</th>
+                <th>Status</th>
+                <th>Suspension Expiry</th>
+                <th>Reason</th>
+                <th>Actions</th>
               </tr>
             </thead>
-
             <tbody>
-              {loading && users.length === 0 ? (
+              {paginatedUsers.length === 0 ? (
                 <tr>
                   <td colSpan="8">
-                    <div className="security-table-empty">
-                      <span className="security-loader" />
-                      <strong>Loading player records...</strong>
-                      <small>Connecting to security database</small>
-                    </div>
-                  </td>
-                </tr>
-              ) : filteredUsers.length === 0 ? (
-                <tr>
-                  <td colSpan="8">
-                    <div className="security-table-empty">
-                      <span className="security-empty-icon">♟</span>
-                      <strong>No players found</strong>
-                      <small>Try changing your search or status filter.</small>
+                    <div className="ca-empty-state">
+                      <h4>No Player Records Found</h4>
+                      <p>Try adjusting your search query or account status filter.</p>
                     </div>
                   </td>
                 </tr>
               ) : (
-                filteredUsers.map((user, index) => {
+                paginatedUsers.map((user, index) => {
                   const status = getStatus(user);
                   const isSuspended = status === "suspended";
                   const isBanned = status === "banned";
                   const profileId = user.profile_id;
                   const isExpanded = expandedProfile === profileId;
                   const devices = devicesByProfile[profileId] || [];
+                  const rowNum = (safePage - 1) * PAGE_SIZE + index + 1;
+
+                  const badgeTone =
+                    status === "active"
+                      ? "ca-badge--success"
+                      : isSuspended
+                      ? "ca-badge--warning"
+                      : "ca-badge--danger";
 
                   return (
                     <React.Fragment key={profileId || user.id}>
-                      <tr className="security-player-row">
-                        <td className="security-index">{index + 1}</td>
-
+                      <tr>
+                        <td className="mono tabular-nums">{rowNum}</td>
                         <td>
-                          <div className="security-player-name">
-                            <span>
-                              {(user.username || "P").charAt(0).toUpperCase()}
-                            </span>
-                            <strong>{user.username || "Unknown"}</strong>
-                          </div>
+                          <strong>{user.username || "Unknown"}</strong>
                         </td>
-
                         <td>
-                          <code className="security-profile-id">
+                          <span className="mono ca-sec-id">
                             {profileId || "—"}
-                          </code>
-                        </td>
-
-                        <td className="security-email">
-                          {user.email || "—"}
-                        </td>
-
-                        <td>
-                          <span className={`security-status ${status}`}>
-                            <i />
-                            {status.toUpperCase()}
                           </span>
                         </td>
-
-                        <td className="security-date">
-                          {isSuspended ? formatDate(user.suspended_until) : "—"}
-                        </td>
-
-                        <td className="security-reason">
-                          {user.suspension_reason || "—"}
-                        </td>
-
+                        <td>{user.email || "—"}</td>
                         <td>
-                          <div className="security-action-buttons">
+                          <span className={`ca-badge ${badgeTone}`}>
+                            {status}
+                          </span>
+                        </td>
+                        <td className="tabular-nums">
+                          {isSuspended ? formatIST(user.suspended_until) : "—"}
+                        </td>
+                        <td>{user.suspension_reason || "—"}</td>
+                        <td>
+                          <div className="ca-sec-actions">
+                            <button
+                              type="button"
+                              className="btn-secondary ca-sec-sm-btn"
+                              onClick={() => toggleDevices(profileId)}
+                              disabled={
+                                !profileId ||
+                                deviceLoading === profileId ||
+                                !isOnline
+                              }
+                            >
+                              {deviceLoading === profileId
+                                ? "Loading..."
+                                : isExpanded
+                                ? "Hide Devices"
+                                : "Devices"}
+                            </button>
+
                             {status === "active" && (
                               <>
                                 <button
                                   type="button"
-                                  className="action-btn suspend-btn"
-                                  disabled={!!actionLoading}
+                                  className="btn-secondary ca-sec-sm-btn"
+                                  disabled={Boolean(actionLoading) || !isOnline}
                                   onClick={() => openDialog("suspend", { user })}
                                 >
                                   Suspend
                                 </button>
                                 <button
                                   type="button"
-                                  className="action-btn ban-btn"
-                                  disabled={!!actionLoading}
+                                  className="btn-danger ca-sec-sm-btn"
+                                  disabled={Boolean(actionLoading) || !isOnline}
                                   onClick={() => openDialog("ban", { user })}
                                 >
                                   Ban
@@ -805,16 +700,18 @@ function SecurityManagement() {
                               <>
                                 <button
                                   type="button"
-                                  className="action-btn unsuspend-btn"
-                                  disabled={!!actionLoading}
-                                  onClick={() => openDialog("unsuspend", { user })}
+                                  className="btn-success ca-sec-sm-btn"
+                                  disabled={Boolean(actionLoading) || !isOnline}
+                                  onClick={() =>
+                                    openDialog("unsuspend", { user })
+                                  }
                                 >
                                   Unsuspend
                                 </button>
                                 <button
                                   type="button"
-                                  className="action-btn ban-btn"
-                                  disabled={!!actionLoading}
+                                  className="btn-danger ca-sec-sm-btn"
+                                  disabled={Boolean(actionLoading) || !isOnline}
                                   onClick={() => openDialog("ban", { user })}
                                 >
                                   Ban
@@ -823,160 +720,140 @@ function SecurityManagement() {
                             )}
 
                             {isBanned && (
-                              <span className="security-locked">
-                                Permanently Banned
+                              <span className="ca-badge ca-badge--neutral">
+                                Locked
                               </span>
                             )}
                           </div>
                         </td>
                       </tr>
 
-                      {/* DEVICE TOGGLE */}
-                      <tr className="security-device-toggle-row">
-                        <td colSpan="8">
-                          <button
-                            type="button"
-                            className={`security-device-toggle ${
-                              isExpanded ? "expanded" : ""
-                            }`}
-                            onClick={() => toggleDevices(profileId)}
-                            disabled={
-                              !profileId || deviceLoading === profileId
-                            }
-                          >
-                            <span>{isExpanded ? "−" : "+"}</span>
-                            {deviceLoading === profileId
-                              ? "Loading devices..."
-                              : isExpanded
-                              ? "Hide Registered Devices"
-                              : "Manage Registered Devices"}
-                            <small>
-                              {devices.length} {devices.length === 1 ? "DEVICE" : "DEVICES"}
-                            </small>
-                          </button>
-                        </td>
-                      </tr>
-
-                      {/* DEVICE PANEL */}
                       {isExpanded && (
-                        <tr className="security-device-expanded-row">
+                        <tr className="ca-sec-device-row">
                           <td colSpan="8">
-                            <div className="security-device-panel">
-                              <div className="security-device-heading">
-                                <div>
-                                  <div className="security-card-kicker">
-                                    DEVICE SECURITY
-                                  </div>
-                                  <h3>
-                                    Registered Devices — {user.username || profileId}
-                                  </h3>
-                                </div>
-                                <span>{devices.length} RECORDS</span>
+                            <div className="ca-sec-device-panel">
+                              <div className="ca-sec-device-head">
+                                <strong>
+                                  Registered Devices —{" "}
+                                  {user.username || profileId}
+                                </strong>
+                                <span className="ca-badge ca-badge--neutral tabular-nums">
+                                  {devices.length}{" "}
+                                  {devices.length === 1 ? "Device" : "Devices"}
+                                </span>
                               </div>
 
                               {deviceLoading === profileId ? (
-                                <div className="security-device-empty">
-                                  <span className="security-loader" />
-                                  Loading registered devices...
-                                </div>
+                                <div className="ca-skeleton ca-skeleton-row" />
                               ) : devices.length === 0 ? (
-                                <div className="security-device-empty">
+                                <p className="page-subtitle">
                                   No registered devices found for this player.
-                                </div>
+                                </p>
                               ) : (
-                                <div className="security-device-list">
+                                <div className="ca-sec-device-grid">
                                   {devices.map((device) => {
                                     const deviceStatus = getDeviceStatus(device);
-                                    const isDeviceBanned = device.is_banned === true;
+                                    const isDeviceBanned =
+                                      device.is_banned === true;
                                     const busy =
-                                      deviceActionLoading === device.installation_id;
+                                      deviceActionLoading ===
+                                      device.installation_id;
 
                                     return (
                                       <article
-                                        className="security-device-card"
+                                        className="ca-sec-device-card"
                                         key={device.id || device.installation_id}
                                       >
-                                        <div className="security-device-card-top">
-                                          <div className="security-device-avatar">
-                                            ▣
-                                          </div>
-                                          <div className="security-device-title">
-                                            <h4>
-                                              {device.device_name || "Unknown Device"}
-                                            </h4>
-                                            <span
-                                              className={`security-device-status ${
-                                                isDeviceBanned ? "banned" : "active"
-                                              }`}
-                                            >
-                                              <i />
-                                              {deviceStatus}
-                                            </span>
-                                          </div>
+                                        <div className="ca-sec-device-top">
+                                          <strong>
+                                            {device.device_name ||
+                                              "Unknown Device"}
+                                          </strong>
+                                          <span
+                                            className={`ca-badge ${
+                                              isDeviceBanned
+                                                ? "ca-badge--danger"
+                                                : "ca-badge--success"
+                                            }`}
+                                          >
+                                            {deviceStatus}
+                                          </span>
                                         </div>
 
-                                        <div className="security-device-details">
+                                        <div className="ca-sec-device-meta">
                                           <div>
-                                            <span>BROWSER</span>
-                                            <strong>{device.browser_name || "Unknown"}</strong>
-                                          </div>
-                                          <div>
-                                            <span>OPERATING SYSTEM</span>
-                                            <strong>{device.operating_system || "Unknown"}</strong>
-                                          </div>
-                                          <div>
-                                            <span>LAST IP</span>
-                                            <strong>{device.last_ip || "—"}</strong>
-                                          </div>
-                                          <div>
-                                            <span>LAST SEEN</span>
-                                            <strong>{formatDate(device.last_seen)}</strong>
-                                          </div>
-                                          <div>
-                                            <span>BAN EXPIRY</span>
+                                            <span>Browser / OS</span>
                                             <strong>
-                                              {isDeviceBanned
-                                                ? device.is_permanent
-                                                  ? "Never"
-                                                  : formatDate(device.expires_at)
-                                                : "—"}
+                                              {device.browser_name || "Unknown"}{" "}
+                                              ·{" "}
+                                              {device.operating_system ||
+                                                "Unknown"}
                                             </strong>
                                           </div>
                                           <div>
-                                            <span>BAN REASON</span>
-                                            <strong>{device.ban_reason || "—"}</strong>
+                                            <span>Last IP / Seen</span>
+                                            <strong className="mono tabular-nums">
+                                              {device.last_ip || "—"} ·{" "}
+                                              {formatIST(device.last_seen)}
+                                            </strong>
                                           </div>
+                                          <div>
+                                            <span>Installation ID</span>
+                                            <strong className="mono">
+                                              {device.installation_id || "—"}
+                                            </strong>
+                                          </div>
+                                          {isDeviceBanned && (
+                                            <div>
+                                              <span>Ban Info</span>
+                                              <strong>
+                                                {device.is_permanent
+                                                  ? "Permanent"
+                                                  : formatIST(
+                                                      device.expires_at
+                                                    )}{" "}
+                                                — {device.ban_reason || "—"}
+                                              </strong>
+                                            </div>
+                                          )}
                                         </div>
 
-                                        <div className="security-installation">
-                                          <span>INSTALLATION ID</span>
-                                          <code>
-                                            {device.installation_id || "—"}
-                                          </code>
-                                        </div>
-
-                                        <div className="security-device-actions">
+                                        <div className="ca-sec-device-actions">
                                           {!isDeviceBanned ? (
                                             <button
                                               type="button"
-                                              className="action-btn ban-btn"
-                                              disabled={!!deviceActionLoading}
+                                              className="btn-danger ca-sec-sm-btn"
+                                              disabled={
+                                                Boolean(deviceActionLoading) ||
+                                                !isOnline
+                                              }
                                               onClick={() =>
-                                                openDialog("device-ban", { user, device })
+                                                openDialog("device-ban", {
+                                                  user,
+                                                  device,
+                                                })
                                               }
                                             >
-                                              Device Ban
+                                              Ban Device
                                             </button>
                                           ) : (
                                             <button
                                               type="button"
-                                              className="action-btn unsuspend-btn"
-                                              disabled={!!deviceActionLoading}
+                                              className="btn-success ca-sec-sm-btn"
+                                              disabled={
+                                                Boolean(deviceActionLoading) ||
+                                                !isOnline
+                                              }
                                               onClick={() =>
-                                                openDialog("device-unban", { user, device })
+                                                openDialog("device-unban", {
+                                                  user,
+                                                  device,
+                                                })
                                               }
                                             >
-                                              {busy ? "Please wait..." : "Device Unban"}
+                                              {busy
+                                                ? "Please wait..."
+                                                : "Unban Device"}
                                             </button>
                                           )}
                                         </div>
@@ -996,88 +873,100 @@ function SecurityManagement() {
             </tbody>
           </table>
         </div>
+      )}
 
-        <div className="security-table-footer">
-          <span>
-            Showing <strong>{filteredUsers.length}</strong> of{" "}
-            <strong>{users.length}</strong> players
+      {filteredUsers.length > PAGE_SIZE && (
+        <div className="ca-pagination">
+          <span className="tabular-nums">
+            Page {safePage} of {totalPages} ({filteredUsers.length} players)
           </span>
-          <span className="security-database-status">
-            <i /> SECURITY DATABASE
-          </span>
+          <div className="ca-pagination-controls">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={safePage <= 1}
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={safePage >= totalPages}
+            >
+              Next
+            </button>
+          </div>
         </div>
-      </section>
+      )}
 
-      {/* CUSTOM CONFIRMATION / REASON MODAL */}
       {dialog && (
-        <div className="security-modal-backdrop" onClick={closeDialog}>
-          <div
-            className="security-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="security-modal-title"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className={`security-modal-icon ${dialog.type}`}>
-              {dialog.type === "unsuspend" || dialog.type === "device-unban"
-                ? "✓"
-                : dialog.type === "revoke"
-                ? "⌑"
-                : "!"}
+        <div
+          className="ca-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="security-modal-title"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeDialog();
+          }}
+        >
+          <div className="ca-modal-card">
+            <div className="ca-modal-header">
+              <h3 id="security-modal-title">{dialogTitle[dialog.type]}</h3>
+              <button
+                type="button"
+                className="ca-icon-btn"
+                onClick={closeDialog}
+                disabled={dialogLoading}
+                aria-label="Close modal"
+              >
+                <IconClose size={16} />
+              </button>
             </div>
 
-            <div className="security-card-kicker">ADMIN CONFIRMATION</div>
-
-            <h2 id="security-modal-title">
-              {dialogTitle[dialog.type]}
-            </h2>
-
-            <p>{dialogDescription[dialog.type]}</p>
+            <p className="ca-modal-body">{dialogDescription[dialog.type]}</p>
 
             {dialog.user && (
-              <div className="security-modal-target">
-                <span>SELECTED PLAYER</span>
+              <div className="ca-sec-modal-box">
+                <span>Selected Player</span>
                 <strong>
                   {dialog.user.username || dialog.user.profile_id}
                 </strong>
-                <small>{dialog.user.profile_id}</small>
+                <small className="mono">{dialog.user.profile_id}</small>
               </div>
             )}
 
             {dialog.device && (
-              <div className="security-modal-target">
-                <span>SELECTED DEVICE</span>
-                <strong>
-                  {dialog.device.device_name || "Unknown Device"}
-                </strong>
-                <small>
+              <div className="ca-sec-modal-box">
+                <span>Selected Device</span>
+                <strong>{dialog.device.device_name || "Unknown Device"}</strong>
+                <small className="mono">
                   {dialog.device.installation_id || "No installation ID"}
                 </small>
               </div>
             )}
 
             {dialogNeedsReason && (
-              <div className="security-modal-field">
-                <label htmlFor="security-action-reason">
-                  REASON <span>*</span>
-                </label>
+              <div className="ca-sec-field">
+                <label htmlFor="security-action-reason">Reason *</label>
                 <textarea
                   id="security-action-reason"
+                  className="ca-textarea"
                   rows="3"
                   value={dialogReason}
                   onChange={(event) => setDialogReason(event.target.value)}
-                  placeholder="Enter a clear reason for this security action..."
+                  placeholder="Enter a clear reason for this moderation action..."
                 />
               </div>
             )}
 
             {dialog.type === "device-ban" && (
-              <div className="security-modal-field">
-                <label htmlFor="security-device-duration">
-                  BAN DURATION
-                </label>
+              <div className="ca-sec-field">
+                <label htmlFor="security-device-duration">Ban Duration</label>
                 <select
                   id="security-device-duration"
+                  className="ca-select"
                   value={dialogPermanent ? "permanent" : "30days"}
                   onChange={(event) =>
                     setDialogPermanent(event.target.value === "permanent")
@@ -1089,23 +978,10 @@ function SecurityManagement() {
               </div>
             )}
 
-            {dialog.type === "ban" && (
-              <div className="security-modal-warning">
-                Permanent account bans cannot currently be reversed through
-                this API.
-              </div>
-            )}
-
-            {dialog.type === "revoke" && (
-              <div className="security-modal-warning">
-                You may be logged out immediately after this operation.
-              </div>
-            )}
-
-            <div className="security-modal-actions">
+            <div className="ca-modal-actions">
               <button
                 type="button"
-                className="security-modal-cancel"
+                className="btn-secondary"
                 onClick={closeDialog}
                 disabled={dialogLoading}
               >
@@ -1113,19 +989,20 @@ function SecurityManagement() {
               </button>
               <button
                 type="button"
-                className={`security-modal-confirm ${
+                className={
                   dialog.type === "unsuspend" || dialog.type === "device-unban"
-                    ? "positive"
-                    : ""
-                }`}
+                    ? "btn-primary"
+                    : "btn-danger"
+                }
                 onClick={executeDialog}
                 disabled={
                   dialogLoading ||
+                  !isOnline ||
                   (dialogNeedsReason && !dialogReason.trim())
                 }
               >
                 {dialogLoading
-                  ? "Please wait..."
+                  ? "Processing..."
                   : dialog.type === "revoke"
                   ? "Revoke All Sessions"
                   : dialog.type === "suspend"

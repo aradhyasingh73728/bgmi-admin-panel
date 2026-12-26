@@ -1,18 +1,19 @@
-
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
+import arenaBackdrop from "../assets/images/crimson_arena_backdrop_1796547654790.jpg";
+import { getAdminAuthApiBase } from "../utils/auth";
+import { useOnlineStatus } from "../utils/pwa";
+import {
+  IconAlert,
+  IconEye,
+  IconEyeOff,
+  IconShield,
+  IconWifiOff,
+} from "../components/Icons";
 import "./AdminLogin.css";
 
-/* =================================
-   API BASE - LOCAL + LIVE
-================================= */
-
-const API_URL =
-  window.location.hostname === "localhost" ||
-  window.location.hostname === "127.0.0.1"
-    ? "http://localhost:5000"
-    : "https://admin-login-server-5000.onrender.com";
+const API_URL = getAdminAuthApiBase();
 
 const AdminLogin = () => {
   const [adminId, setAdminId] = useState("");
@@ -20,17 +21,19 @@ const AdminLogin = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const isOnline = useOnlineStatus();
 
   const navigate = useNavigate();
-
-  /* =================================
-     LOGIN HANDLER
-  ================================= */
 
   const handleSubmit = async (e) => {
     e.preventDefault();
 
     if (loading) return;
+
+    if (!isOnline) {
+      setError("You are currently offline. Connect to the internet to sign in.");
+      return;
+    }
 
     setError("");
 
@@ -52,7 +55,7 @@ const AdminLogin = () => {
           headers: {
             "Content-Type": "application/json",
           },
-          timeout: 20000,
+          timeout: 45000,
         }
       );
 
@@ -62,15 +65,12 @@ const AdminLogin = () => {
         localStorage.setItem("adminToken", token);
         localStorage.setItem("bgmi_admin_logged_in", "true");
 
-        const verify = await axios.get(
-          `${API_URL}/admin/verify`,
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-            timeout: 20000,
-          }
-        );
+        const verify = await axios.get(`${API_URL}/admin/verify`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+          timeout: 30000,
+        });
 
         if (verify.data?.success) {
           navigate("/", { replace: true });
@@ -78,26 +78,24 @@ const AdminLogin = () => {
         }
 
         setError("Token verification failed. Please login again.");
-
         localStorage.removeItem("adminToken");
         localStorage.removeItem("bgmi_admin_logged_in");
       } else {
-        setError(
-          res.data?.message || "Invalid admin credentials."
-        );
+        setError(res.data?.message || "Invalid admin credentials.");
       }
     } catch (err) {
-      console.error(
-        "Admin login error:",
-        err.response?.data || err.message
-      );
+      const serverMessage = err.response?.data?.message;
+      let fallbackMessage = "Admin login failed. Please check your credentials.";
 
-      setError(
-        err.response?.data?.message ||
-        (err.code === "ECONNABORTED"
-          ? "Server response timed out. Please try again."
-          : "Admin login failed. Please check your credentials.")
-      );
+      if (err.code === "ECONNABORTED") {
+        fallbackMessage =
+          "Auth server took too long to wake up. Please wait a few seconds and try again.";
+      } else if (!err.response) {
+        fallbackMessage =
+          "Cannot reach the admin auth server. Check your connection or backend CORS origin settings.";
+      }
+
+      setError(serverMessage || fallbackMessage);
 
       localStorage.removeItem("adminToken");
       localStorage.removeItem("bgmi_admin_logged_in");
@@ -107,82 +105,77 @@ const AdminLogin = () => {
   };
 
   return (
-    <div className="admin-auth-page">
-
-      {/* BACKGROUND EFFECTS */}
-
-      <div className="admin-bg-grid"></div>
-      <div className="admin-bg-glow admin-glow-one"></div>
-      <div className="admin-bg-glow admin-glow-two"></div>
-
-      {/* MAIN LOGIN WRAPPER */}
-
-      <div className="admin-auth-shell">
-
-        <div className="admin-auth-card">
-
-          {/* TOP DECORATION */}
-
-          <div className="admin-card-top-line"></div>
-
-          {/* BRANDING */}
-
-          <div className="admin-auth-header">
-
-            <div className="admin-logo">
-              <span className="admin-logo-icon">⚔</span>
+    <div className="ca-login-page">
+      <div className="ca-login-layout">
+        <section className="ca-login-hero" aria-hidden="true">
+          <img
+            src={arenaBackdrop}
+            alt=""
+            className="ca-login-hero-img"
+          />
+          <div className="ca-login-hero-overlay" />
+          <div className="ca-login-hero-content">
+            <div className="ca-login-hero-brand">
+              <img
+                src="/pwa-192x192.png"
+                alt="Crimson Arena logo"
+                className="ca-login-hero-logo"
+              />
+              <div>
+                <span className="ca-login-hero-kicker">COMMAND CENTER</span>
+                <h2>CRIMSON ARENA</h2>
+              </div>
             </div>
 
-            <span className="admin-access-badge">
-              <span className="admin-live-dot"></span>
-              SECURE ADMIN ACCESS
-            </span>
-
-            <h1 className="admin-login-title">
-              BGMI <span>ESPORTS</span>
-            </h1>
-
-            <h2 className="admin-login-subtitle">
-              CONTROL LOGIN
-            </h2>
-
-            <p className="admin-login-description">
-              Authorized administrators only
-            </p>
-
+            <div className="ca-login-hero-copy">
+              <h1>Esports Operations &amp; Financial Control</h1>
+              <p>
+                Manage live tournaments, verify deposits and payouts, enforce
+                anti-cheat device bans, and resolve player support tickets from
+                one unified console.
+              </p>
+            </div>
           </div>
+        </section>
 
-          {/* ERROR MESSAGE */}
-
-          {error && (
-            <div className="admin-login-error" role="alert">
-              <span className="admin-error-icon">!</span>
-              <span>{error}</span>
+        <section className="ca-login-panel">
+          <div className="ca-login-card">
+            <div className="ca-login-mobile-brand">
+              <img src="/pwa-192x192.png" alt="Crimson Arena emblem" />
+              <span>CRIMSON ARENA</span>
             </div>
-          )}
 
-          {/* LOGIN FORM */}
+            <div className="ca-login-heading">
+              <span className="ca-badge ca-badge--danger">
+                <IconShield size={13} />
+                <span>Authorized Access</span>
+              </span>
+              <h1>Admin Sign In</h1>
+              <p>Authenticate with your verified administrator credentials.</p>
+            </div>
 
-          <form
-            className="admin-login-form"
-            onSubmit={handleSubmit}
-          >
+            {!isOnline && (
+              <div className="alert alert-warning" role="alert">
+                <IconWifiOff size={16} />
+                <span>Offline detected. Network access is required to verify admin credentials.</span>
+              </div>
+            )}
 
-            {/* ADMIN ID */}
+            {error && (
+              <div className="alert alert-error" role="alert">
+                <IconAlert size={16} />
+                <span>{error}</span>
+              </div>
+            )}
 
-            <div className="admin-input-group">
-
-              <label htmlFor="adminId">
-                ADMIN ID
-              </label>
-
-              <div className="admin-input-wrapper">
-                <span className="admin-input-icon">◈</span>
-
+            <form className="ca-login-form" onSubmit={handleSubmit}>
+              <div className="ca-field">
+                <label htmlFor="adminId">Admin ID</label>
                 <input
                   id="adminId"
+                  className="ca-input"
                   type="text"
-                  placeholder="Enter your admin ID"
+                  placeholder="Enter admin identifier"
                   value={adminId}
                   onChange={(e) => {
                     setAdminId(e.target.value);
@@ -194,98 +187,50 @@ const AdminLogin = () => {
                 />
               </div>
 
-            </div>
-
-            {/* PASSWORD */}
-
-            <div className="admin-input-group">
-
-              <label htmlFor="adminPassword">
-                PASSWORD
-              </label>
-
-              <div className="admin-input-wrapper">
-                <span className="admin-input-icon">◆</span>
-
-                <input
-                  id="adminPassword"
-                  type={showPassword ? "text" : "password"}
-                  placeholder="Enter your password"
-                  value={password}
-                  onChange={(e) => {
-                    setPassword(e.target.value);
-                    setError("");
-                  }}
-                  autoComplete="current-password"
-                  required
-                  disabled={loading}
-                />
-
-                <button
-                  type="button"
-                  className="admin-password-toggle"
-                  onClick={() =>
-                    setShowPassword((previous) => !previous)
-                  }
-                  aria-label={
-                    showPassword
-                      ? "Hide password"
-                      : "Show password"
-                  }
-                  disabled={loading}
-                >
-                  {showPassword ? "HIDE" : "SHOW"}
-                </button>
+              <div className="ca-field">
+                <label htmlFor="adminPassword">Password</label>
+                <div className="ca-password-field">
+                  <input
+                    id="adminPassword"
+                    className="ca-input"
+                    type={showPassword ? "text" : "password"}
+                    placeholder="Enter password"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      setError("");
+                    }}
+                    autoComplete="current-password"
+                    required
+                    disabled={loading}
+                  />
+                  <button
+                    type="button"
+                    className="ca-password-eye"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    disabled={loading}
+                  >
+                    {showPassword ? <IconEyeOff size={17} /> : <IconEye size={17} />}
+                  </button>
+                </div>
               </div>
 
+              <button
+                type="submit"
+                className="btn-primary ca-login-submit"
+                disabled={loading || !isOnline}
+              >
+                {loading ? "Verifying Credentials..." : "Enter Control Room"}
+              </button>
+            </form>
+
+            <div className="ca-login-footer">
+              <IconShield size={14} />
+              <span>Protected session with server-side JWT verification</span>
             </div>
-
-            {/* LOGIN BUTTON */}
-
-            <button
-              type="submit"
-              className="admin-login-button"
-              disabled={loading}
-            >
-              {loading ? (
-                <>
-                  <span className="admin-button-spinner"></span>
-                  VERIFYING ACCESS...
-                </>
-              ) : (
-                <>
-                  <span>ENTER CONTROL ROOM</span>
-                  <span className="admin-button-arrow">➜</span>
-                </>
-              )}
-            </button>
-
-            {/* SECURITY MESSAGE */}
-
-            <div className="admin-security-message">
-              <span>🛡</span>
-              <p>
-                Protected admin authentication system.
-                Unauthorized access is prohibited.
-              </p>
-            </div>
-
-          </form>
-
-          {/* FOOTER */}
-
-          <div className="admin-login-footer">
-            <span>BGMI ESPORTS</span>
-            <span className="admin-footer-divider">|</span>
-            <span>ADMIN PANEL</span>
           </div>
-
-        </div>
-
-        <p className="admin-bottom-text">
-          POWERED BY ESPORTS MANAGEMENT SYSTEM
-        </p>
-
+        </section>
       </div>
     </div>
   );

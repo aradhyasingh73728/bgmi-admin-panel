@@ -5,12 +5,26 @@ import {
   useRef,
   useState,
 } from "react";
-
+import { useNavigate } from "react-router-dom";
+import CardStat from "../components/CardStat";
+import ConfirmModal from "../components/ConfirmModal";
+import {
+  IconClose,
+  IconCopy,
+  IconKey,
+  IconRefresh,
+  IconSearch,
+  IconTrophy,
+  IconUsers,
+} from "../components/Icons";
+import {
+  getAdminToken,
+  getTournamentApiBase,
+  logoutAdmin,
+} from "../utils/auth";
+import { useOnlineStatus } from "../utils/pwa";
+import { useDebounce } from "../utils/security";
 import "./RoomManagement.css";
-
-// ============================================================
-// API CONFIG
-// ============================================================
 
 const isLocalhost =
   window.location.hostname === "localhost" ||
@@ -22,62 +36,9 @@ const ADMIN_API_BASE = (
     : "https://bgmi-admin-dashboard-server-5004.onrender.com"
 ).replace(/\/+$/, "");
 
-const TOURNAMENT_API_BASE = (
-  isLocalhost
-    ? "http://localhost:5005"
-    : "https://create-tournament-server-5005.onrender.com"
-).replace(/\/+$/, "");
+const TOURNAMENT_API_BASE = getTournamentApiBase();
 
-const LOGIN_PATH = "/admin-login";
-const TOAST_MS = 6000;
 const MAX_FIELD_LENGTH = 64;
-
-// ============================================================
-// HELPERS
-// ============================================================
-
-const getJsonResponse = async (response) => {
-  const text = await response.text();
-
-  let data = {};
-
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    throw new Error("The server returned an invalid response.");
-  }
-
-  if (response.status === 401) {
-    localStorage.removeItem("adminToken");
-    localStorage.removeItem("bgmi_admin_logged_in");
-    window.location.href = LOGIN_PATH;
-    throw new Error("Admin session expired. Please log in again.");
-  }
-
-  if (response.status === 403) {
-    throw new Error("You do not have permission to perform this action.");
-  }
-
-  if (!response.ok || data.success === false) {
-    throw new Error(
-      data?.error ||
-        data?.message ||
-        `Request failed with status ${response.status}.`
-    );
-  }
-
-  return data;
-};
-
-const getAdminToken = () => {
-  const token = localStorage.getItem("adminToken");
-
-  if (!token) {
-    throw new Error("Admin token not found. Please log in again.");
-  }
-
-  return token;
-};
 
 const getTournamentId = (tournament) =>
   String(tournament?.id || tournament?.tournament_id || "");
@@ -88,7 +49,6 @@ const getTournamentName = (tournament) =>
 const pickNumber = (data, keys) => {
   for (const key of keys) {
     const value = data?.[key];
-
     if (
       value !== undefined &&
       value !== null &&
@@ -98,7 +58,6 @@ const pickNumber = (data, keys) => {
       return Number(value);
     }
   }
-
   return 0;
 };
 
@@ -132,14 +91,14 @@ const normalizeRoomData = (data) => ({
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-// ============================================================
-// COMPONENT
-// ============================================================
-
 const RoomManagement = () => {
+  const navigate = useNavigate();
+  const isOnline = useOnlineStatus();
+
   const [tournaments, setTournaments] = useState([]);
   const [selectedTournament, setSelectedTournament] = useState(null);
   const [searchId, setSearchId] = useState("");
+  const debouncedSearch = useDebounce(searchId, 200);
 
   const [roomId, setRoomId] = useState("");
   const [password, setPassword] = useState("");
@@ -150,7 +109,6 @@ const RoomManagement = () => {
   const [roomLoading, setRoomLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [clearing, setClearing] = useState(false);
-
   const [roomMap, setRoomMap] = useState({});
 
   const [toast, setToast] = useState(null);
@@ -162,27 +120,17 @@ const RoomManagement = () => {
   const panelRef = useRef(null);
 
   selectedIdRef.current = selectedTournament?.id || "";
-
   const busy = saving || clearing;
-
-  // ----------------------------------------------------------
-  // IN-APP NOTIFICATIONS (replace browser alerts)
-  // ----------------------------------------------------------
 
   const notify = useCallback((type, text) => {
     setToast({ type, text, id: Date.now() });
   }, []);
 
   useEffect(() => {
-    if (!toast) return;
-
-    const timer = setTimeout(() => setToast(null), TOAST_MS);
+    if (!toast) return undefined;
+    const timer = setTimeout(() => setToast(null), 5000);
     return () => clearTimeout(timer);
   }, [toast]);
-
-  // ----------------------------------------------------------
-  // IN-APP CONFIRM DIALOG (replaces window.confirm)
-  // ----------------------------------------------------------
 
   const askConfirm = useCallback(
     (options) =>
@@ -199,36 +147,61 @@ const RoomManagement = () => {
     setConfirmState(null);
   }, []);
 
-  useEffect(() => {
-    if (!confirmState) return undefined;
-
-    const onKeyDown = (event) => {
-      if (event.key === "Escape") closeConfirm(false);
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [confirmState, closeConfirm]);
-
-  // ----------------------------------------------------------
-  // LOAD ROOM DETAILS FROM PORT 5004
-  // ----------------------------------------------------------
-
-  const fetchRoomDetails = useCallback(async (tournamentId) => {
-    const response = await fetch(
-      `${ADMIN_API_BASE}/admin/rooms/${encodeURIComponent(tournamentId)}`,
-      {
-        method: "GET",
-        headers: { Authorization: `Bearer ${getAdminToken()}` },
+  const getJsonResponse = useCallback(
+    async (response) => {
+      const text = await response.text();
+      let data = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        throw new Error("The server returned an invalid response.");
       }
-    );
 
-    return normalizeRoomData(await getJsonResponse(response));
-  }, []);
+      if (response.status === 401) {
+        logoutAdmin(navigate);
+        throw new Error("Admin session expired. Please log in again.");
+      }
 
-  // ----------------------------------------------------------
-  // RESET THE ROOM FORM
-  // ----------------------------------------------------------
+      if (response.status === 403) {
+        throw new Error("You do not have permission to perform this action.");
+      }
+
+      if (!response.ok || data.success === false) {
+        throw new Error(
+          data?.error ||
+            data?.message ||
+            `Request failed with status ${response.status}.`
+        );
+      }
+
+      return data;
+    },
+    [navigate]
+  );
+
+  const requireToken = useCallback(() => {
+    const token = getAdminToken();
+    if (!token) {
+      logoutAdmin(navigate);
+      throw new Error("Admin token not found. Please log in again.");
+    }
+    return token;
+  }, [navigate]);
+
+  const fetchRoomDetails = useCallback(
+    async (tournamentId) => {
+      const response = await fetch(
+        `${ADMIN_API_BASE}/admin/rooms/${encodeURIComponent(tournamentId)}`,
+        {
+          method: "GET",
+          headers: { Authorization: `Bearer ${requireToken()}` },
+        }
+      );
+
+      return normalizeRoomData(await getJsonResponse(response));
+    },
+    [getJsonResponse, requireToken]
+  );
 
   const resetRoomForm = () => {
     setRoomId("");
@@ -237,20 +210,19 @@ const RoomManagement = () => {
     setRoomPublished(false);
   };
 
-  // ----------------------------------------------------------
-  // LOAD CURRENT HOME PAGE TOURNAMENTS FROM PORT 5005
-  // (does not depend on the selected tournament, so selecting
-  //  a row no longer triggers a full reload)
-  // ----------------------------------------------------------
-
   const fetchTournaments = useCallback(
     async (showLoader = true) => {
+      if (navigator.onLine === false) {
+        setLoading(false);
+        notify("error", "Offline mode — reconnect to load room status.");
+        return;
+      }
+
       try {
         if (showLoader) setLoading(true);
 
         const response = await fetch(`${TOURNAMENT_API_BASE}/api/tournaments`);
         const data = await getJsonResponse(response);
-
         const list = Array.isArray(data.tournaments) ? data.tournaments : [];
 
         const currentList = list
@@ -262,7 +234,6 @@ const RoomManagement = () => {
 
         setTournaments(currentList);
 
-        // Drop the selection if the tournament is no longer listed
         if (
           selectedIdRef.current &&
           !currentList.some((item) => item.id === selectedIdRef.current)
@@ -271,13 +242,11 @@ const RoomManagement = () => {
           resetRoomForm();
         }
 
-        // Load room details for every listed tournament
         const roomEntries = await Promise.all(
           currentList.map(async (tournament) => {
             try {
               return [tournament.id, await fetchRoomDetails(tournament.id)];
-            } catch (error) {
-              console.error(`Room load error (${tournament.id}):`, error);
+            } catch {
               return [tournament.id, null];
             }
           })
@@ -285,26 +254,20 @@ const RoomManagement = () => {
 
         setRoomMap(Object.fromEntries(roomEntries));
       } catch (error) {
-        console.error("Load tournaments error:", error);
         notify("error", error.message || "Unable to load tournaments.");
       } finally {
         setLoading(false);
       }
     },
-    [fetchRoomDetails, notify]
+    [fetchRoomDetails, getJsonResponse, notify]
   );
 
   useEffect(() => {
     fetchTournaments(true);
   }, [fetchTournaments]);
 
-  // ----------------------------------------------------------
-  // SEARCH BY TOURNAMENT ID OR NAME
-  // ----------------------------------------------------------
-
   const filteredTournaments = useMemo(() => {
-    const search = searchId.trim().toLowerCase();
-
+    const search = debouncedSearch.trim().toLowerCase();
     if (!search) return tournaments;
 
     return tournaments.filter(
@@ -312,26 +275,20 @@ const RoomManagement = () => {
         String(tournament.id || "").toLowerCase().includes(search) ||
         getTournamentName(tournament).toLowerCase().includes(search)
     );
-  }, [tournaments, searchId]);
+  }, [tournaments, debouncedSearch]);
 
   const publishedCount = useMemo(
     () =>
       tournaments.filter(
         (tournament) =>
-          roomMap[tournament.id]?.roomId &&
-          roomMap[tournament.id]?.roomPassword
+          roomMap[tournament.id]?.roomId && roomMap[tournament.id]?.roomPassword
       ).length,
     [tournaments, roomMap]
   );
 
-  // ----------------------------------------------------------
-  // SELECT TOURNAMENT AND LOAD ITS ROOM
-  // ----------------------------------------------------------
-
   const loadRoomDetails = async (tournament) => {
     const tournamentId = getTournamentId(tournament);
-
-    if (!tournamentId) return;
+    if (!tournamentId || !isOnline) return;
 
     const requestId = ++roomRequestRef.current;
 
@@ -344,22 +301,16 @@ const RoomManagement = () => {
 
     try {
       setRoomLoading(true);
-
       const data = await fetchRoomDetails(tournamentId);
-
-      // Ignore the response if another tournament was selected meanwhile
       if (requestId !== roomRequestRef.current) return;
 
       setRoomId(data.roomId);
       setPassword(data.roomPassword);
       setParticipantCount(data.participantCount);
       setRoomPublished(Boolean(data.roomId && data.roomPassword));
-
       setRoomMap((previous) => ({ ...previous, [tournamentId]: data }));
     } catch (error) {
       if (requestId !== roomRequestRef.current) return;
-
-      console.error("Load room error:", error);
       notify("error", error.message || "Unable to load room details.");
     } finally {
       if (requestId === roomRequestRef.current) setRoomLoading(false);
@@ -368,35 +319,24 @@ const RoomManagement = () => {
 
   const closePanel = () => {
     if (busy) return;
-
     roomRequestRef.current += 1;
     setSelectedTournament(null);
     resetRoomForm();
   };
 
-  // ----------------------------------------------------------
-  // COPY TO CLIPBOARD
-  // ----------------------------------------------------------
-
   const copyValue = async (label, value) => {
     if (!value) return;
-
     try {
       await navigator.clipboard.writeText(value);
       notify("success", `${label} copied to clipboard.`);
     } catch {
-      notify("error", `Unable to copy the ${label.toLowerCase()}.`);
+      notify("error", `Unable to copy ${label.toLowerCase()}.`);
     }
   };
 
-  // ----------------------------------------------------------
-  // PUBLISH / UPDATE ROOM AND SHARE WITH JOINED PLAYERS
-  // ----------------------------------------------------------
-
   const handleSaveRoom = async (event) => {
     event.preventDefault();
-
-    if (busy) return;
+    if (busy || !isOnline) return;
 
     if (!selectedTournament) {
       notify("error", "Please select a tournament first.");
@@ -417,15 +357,15 @@ const RoomManagement = () => {
       return;
     }
 
-    // Re-sharing notifies players again, so ask first
     if (roomPublished) {
       const confirmed = await askConfirm({
         title: "Update and re-share room?",
-        message: `The new Room ID and Password will be sent to ${plural(
+        message: `Updated Room ID and Password will be sent to ${plural(
           participantCount,
           "joined player"
         )} of "${getTournamentName(selectedTournament)}".`,
         confirmText: "Update & Share",
+        variant: "primary",
       });
 
       if (!confirmed) return;
@@ -435,10 +375,8 @@ const RoomManagement = () => {
 
     try {
       setSaving(true);
+      const adminToken = requireToken();
 
-      const adminToken = getAdminToken();
-
-      // STEP 1: save room details
       const saveResponse = await fetch(
         `${ADMIN_API_BASE}/admin/rooms/${encodeURIComponent(selectedId)}`,
         {
@@ -457,7 +395,6 @@ const RoomManagement = () => {
       await getJsonResponse(saveResponse);
       roomSaved = true;
 
-      // STEP 2: share the room with joined players
       const shareResponse = await fetch(
         `${TOURNAMENT_API_BASE}/api/admin/tournaments/${encodeURIComponent(
           selectedId
@@ -477,13 +414,11 @@ const RoomManagement = () => {
 
       const shareData = await getJsonResponse(shareResponse);
 
-      // STEP 3: read back the latest details
       let freshRoomData = null;
-
       try {
         freshRoomData = await fetchRoomDetails(selectedId);
-      } catch (refreshError) {
-        console.error("Room refresh error:", refreshError);
+      } catch {
+        freshRoomData = null;
       }
 
       const finalRoomData = {
@@ -511,23 +446,15 @@ const RoomManagement = () => {
         `Room saved and shared. ${plural(
           updatedPlayers,
           "player"
-        )} updated, ${plural(notificationsCreated, "notification")} created.`
+        )} updated, ${plural(notificationsCreated, "notification")} sent.`
       );
-
-      if (shareData.notificationError) {
-        console.error("Notification error:", shareData.notificationError);
-      }
     } catch (error) {
-      console.error("Publish room error:", error);
-
       if (roomSaved) {
         notify(
           "error",
-          `The room details were saved, but sharing with players failed: ${error.message}`
+          `Room details saved, but sharing failed: ${error.message}`
         );
-
         setRoomPublished(true);
-
         setRoomMap((previous) => ({
           ...previous,
           [selectedId]: {
@@ -544,12 +471,8 @@ const RoomManagement = () => {
     }
   };
 
-  // ----------------------------------------------------------
-  // CLEAR ROOM DETAILS
-  // ----------------------------------------------------------
-
   const handleClearRoom = async () => {
-    if (busy) return;
+    if (busy || !isOnline) return;
 
     if (!selectedTournament) {
       notify("error", "Please select a tournament first.");
@@ -560,12 +483,12 @@ const RoomManagement = () => {
 
     const confirmed = await askConfirm({
       title: "Clear room details?",
-      message: `The Room ID and Password will be removed for all ${plural(
+      message: `Room ID and Password will be removed for all ${plural(
         participantCount,
         "joined player"
       )} of "${getTournamentName(selectedTournament)}".`,
       confirmText: "Clear Room",
-      danger: true,
+      variant: "danger",
     });
 
     if (!confirmed) return;
@@ -577,7 +500,7 @@ const RoomManagement = () => {
         `${ADMIN_API_BASE}/admin/rooms/${encodeURIComponent(selectedId)}`,
         {
           method: "DELETE",
-          headers: { Authorization: `Bearer ${getAdminToken()}` },
+          headers: { Authorization: `Bearer ${requireToken()}` },
         }
       );
 
@@ -585,11 +508,10 @@ const RoomManagement = () => {
       const clearedCount = getPlayerCount(data);
 
       let finalCount = 0;
-
       try {
         finalCount = (await fetchRoomDetails(selectedId)).participantCount;
-      } catch (refreshError) {
-        console.error("Room clear refresh error:", refreshError);
+      } catch {
+        finalCount = 0;
       }
 
       if (selectedIdRef.current === selectedId) {
@@ -613,204 +535,130 @@ const RoomManagement = () => {
         `Room details cleared. ${plural(clearedCount, "player")} updated.`
       );
     } catch (error) {
-      console.error("Clear room error:", error);
-      notify("error", error.message || "Unable to clear the room details.");
+      notify("error", error.message || "Unable to clear room details.");
     } finally {
       setClearing(false);
     }
   };
 
-  // ============================================================
-  // RENDER
-  // ============================================================
-
   return (
-    <div className="room-management">
-      {/* TOAST */}
+    <div className="page ca-rm-page">
       {toast && (
         <div
-          className={`rm-toast ${toast.type}`}
-          key={toast.id}
+          className={`ca-toast ${
+            toast.type === "error" ? "ca-toast--error" : "ca-toast--success"
+          }`}
           role={toast.type === "error" ? "alert" : "status"}
         >
-          <span className="rm-toast-icon">
-            {toast.type === "error" ? "!" : "✓"}
-          </span>
-
-          <span className="rm-toast-text">{toast.text}</span>
-
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            aria-label="Dismiss notification"
-          >
-            ×
-          </button>
+          {toast.text}
         </div>
       )}
 
-      {/* CONFIRM DIALOG */}
-      {confirmState && (
-        <div
-          className="rm-confirm-backdrop"
-          onClick={() => closeConfirm(false)}
-        >
-          <div
-            className="rm-confirm"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="rm-confirm-title"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div
-              className={`rm-confirm-icon ${
-                confirmState.danger ? "danger" : ""
-              }`}
-            >
-              {confirmState.danger ? "!" : "?"}
-            </div>
-
-            <div className="rm-kicker">ADMIN CONFIRMATION</div>
-
-            <h3 id="rm-confirm-title">{confirmState.title}</h3>
-
-            <p>{confirmState.message}</p>
-
-            <div className="rm-confirm-actions">
-              <button
-                type="button"
-                className="rm-btn rm-btn-secondary"
-                onClick={() => closeConfirm(false)}
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                autoFocus
-                className={`rm-btn ${
-                  confirmState.danger ? "rm-btn-danger" : "rm-btn-primary"
-                }`}
-                onClick={() => closeConfirm(true)}
-              >
-                {confirmState.confirmText || "Confirm"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* HEADER */}
-      <header className="rm-header">
+      <div className="page-header">
         <div>
-          <div className="rm-eyebrow">
-            <span />
-            ADMIN CONTROL CENTER
-          </div>
-
-          <h1>
-            Room <em>Management</em>
-          </h1>
-
-          <p>
-            Select a current Home Page tournament and share its Room ID and
-            Password with joined players.
+          <h2 className="page-title">Room ID &amp; Password Control</h2>
+          <p className="page-subtitle">
+            Publish and update BGMI custom room credentials and notify joined players immediately.
           </p>
         </div>
 
         <button
           type="button"
-          className="rm-btn rm-btn-primary"
+          className="btn-refresh"
           onClick={() => fetchTournaments(true)}
-          disabled={loading || busy}
+          disabled={loading || busy || !isOnline}
         >
-          <b className={loading ? "rm-spin" : ""}>↻</b>
-          {loading ? "Loading..." : "Refresh"}
+          <IconRefresh size={15} />
+          <span>{loading ? "Loading..." : "Refresh"}</span>
         </button>
-      </header>
+      </div>
 
-      {/* STATS */}
-      <section className="rm-stats">
-        <div className="rm-stat blue">
-          <span>CURRENT TOURNAMENTS</span>
-          <strong>{tournaments.length}</strong>
-          <small>Listed on the Home Page</small>
-        </div>
+      <div className="stat-grid">
+        <CardStat
+          label="Active Tournaments"
+          value={tournaments.length}
+          subtitle="Listed for players"
+          accent="crimson"
+          icon={IconTrophy}
+        />
+        <CardStat
+          label="Rooms Published"
+          value={publishedCount}
+          subtitle="Credentials shared"
+          accent="green"
+          icon={IconKey}
+        />
+        <CardStat
+          label="Awaiting Room"
+          value={Math.max(tournaments.length - publishedCount, 0)}
+          subtitle="Pending room assignment"
+          accent="amber"
+          icon={IconUsers}
+        />
+      </div>
 
-        <div className="rm-stat green">
-          <span>ROOMS PUBLISHED</span>
-          <strong>{publishedCount}</strong>
-          <small>Shared with players</small>
-        </div>
-
-        <div className="rm-stat orange">
-          <span>WAITING FOR ROOM</span>
-          <strong>{Math.max(tournaments.length - publishedCount, 0)}</strong>
-          <small>Not published yet</small>
-        </div>
-      </section>
-
-      {/* TOOLBAR */}
-      <section className="rm-toolbar">
-        <div>
-          <div className="rm-kicker">TOURNAMENT LIST</div>
-          <h2>Current Tournaments</h2>
-        </div>
-
-        <div className="rm-search">
-          <span>⌕</span>
-
+      <div className="ca-toolbar">
+        <div className="ca-search-box">
+          <span className="ca-search-icon">
+            <IconSearch size={16} />
+          </span>
           <input
             type="text"
+            className="ca-search-input"
             placeholder="Search tournament ID or name..."
             value={searchId}
             onChange={(event) => setSearchId(event.target.value)}
             aria-label="Search tournaments"
           />
-
           {searchId && (
             <button
               type="button"
+              className="ca-search-clear"
               onClick={() => setSearchId("")}
               aria-label="Clear search"
             >
-              ×
+              <IconClose size={14} />
             </button>
           )}
         </div>
-      </section>
 
-      {/* TABLE */}
-      <section className="rm-table-wrap">
-        <div className="rm-table-scroll">
-          <table className="rm-table">
+        <span className="ca-badge ca-badge--neutral tabular-nums">
+          Showing {filteredTournaments.length} of {tournaments.length}
+        </span>
+      </div>
+
+      {loading ? (
+        <div className="ca-panel">
+          <div className="ca-skeleton ca-skeleton-row" />
+          <div className="ca-skeleton ca-skeleton-row" />
+          <div className="ca-skeleton ca-skeleton-row" />
+        </div>
+      ) : (
+        <div className="table-container">
+          <table className="data-table ca-rm-table">
             <thead>
               <tr>
                 <th>#</th>
                 <th>Tournament</th>
-                <th>Tournament ID</th>
-                <th>Mode</th>
-                <th>Map</th>
+                <th>ID</th>
+                <th>Mode / Map</th>
                 <th>Joined</th>
                 <th>Room Status</th>
                 <th>Action</th>
               </tr>
             </thead>
-
             <tbody>
-              {loading ? (
+              {filteredTournaments.length === 0 ? (
                 <tr>
-                  <td colSpan="8" className="rm-empty">
-                    <span className="rm-loader" />
-                    Loading current tournaments...
-                  </td>
-                </tr>
-              ) : filteredTournaments.length === 0 ? (
-                <tr>
-                  <td colSpan="8" className="rm-empty">
-                    {searchId.trim()
-                      ? "No tournaments match your search."
-                      : "There are no current Home Page tournaments."}
+                  <td colSpan="7">
+                    <div className="ca-empty-state">
+                      <h4>No Tournaments Available</h4>
+                      <p>
+                        {searchId.trim()
+                          ? "No tournaments match your search."
+                          : "No active Home Page tournaments found."}
+                      </p>
+                    </div>
                   </td>
                 </tr>
               ) : (
@@ -822,44 +670,38 @@ const RoomManagement = () => {
                   return (
                     <tr
                       key={tournament.id}
-                      className={isSelected ? "selected" : ""}
+                      className={isSelected ? "ca-rm-selected-row" : ""}
                     >
-                      <td className="rm-index">{index + 1}</td>
-
+                      <td className="mono tabular-nums">{index + 1}</td>
                       <td>
                         <strong>{getTournamentName(tournament)}</strong>
                       </td>
-
                       <td>
-                        <code className="rm-id">#{tournament.id}</code>
+                        <span className="mono ca-rm-id">#{tournament.id}</span>
                       </td>
-
-                      <td>{tournament.mode || tournament.game_mode || "—"}</td>
-
-                      <td>{tournament.map || "—"}</td>
-
                       <td>
+                        {tournament.mode || tournament.game_mode || "—"} ·{" "}
+                        {tournament.map || "—"}
+                      </td>
+                      <td className="tabular-nums">
                         <strong>{Number(room?.participantCount ?? 0)}</strong>
                       </td>
-
                       <td>
                         <span
-                          className={`rm-status ${
-                            hasRoom ? "published" : "pending"
+                          className={`ca-badge ${
+                            hasRoom ? "ca-badge--success" : "ca-badge--warning"
                           }`}
                         >
-                          <i />
                           {hasRoom ? "Published" : "Not Published"}
                         </span>
                       </td>
-
                       <td>
                         <button
                           type="button"
-                          className={`rm-btn rm-btn-small ${
-                            isSelected ? "rm-btn-primary" : "rm-btn-secondary"
+                          className={`ca-rm-sm-btn ${
+                            isSelected ? "btn-primary" : "btn-secondary"
                           }`}
-                          disabled={roomLoading || busy}
+                          disabled={roomLoading || busy || !isOnline}
                           onClick={() => loadRoomDetails(tournament)}
                         >
                           {isSelected ? "Selected" : "Manage Room"}
@@ -872,57 +714,44 @@ const RoomManagement = () => {
             </tbody>
           </table>
         </div>
+      )}
 
-        <div className="rm-table-footer">
-          <span>
-            Showing <strong>{filteredTournaments.length}</strong> of{" "}
-            <strong>{tournaments.length}</strong> tournaments
-          </span>
-
-          <span className="rm-db-status">
-            <i /> LIVE DATA
-          </span>
-        </div>
-      </section>
-
-      {/* ROOM FORM */}
       {selectedTournament && (
-        <section className="rm-panel" ref={panelRef}>
-          <div className="rm-panel-heading">
+        <section className="ca-panel ca-rm-panel" ref={panelRef}>
+          <div className="ca-modal-header">
             <div>
-              <div className="rm-kicker">ROOM DETAILS</div>
-              <h2>Manage Tournament Room</h2>
+              <h3>Manage Tournament Room</h3>
+              <p className="page-subtitle">
+                {getTournamentName(selectedTournament)} · #{selectedTournament.id}
+              </p>
             </div>
 
             <button
               type="button"
-              className="rm-close"
+              className="ca-icon-btn"
               onClick={closePanel}
               disabled={busy}
               aria-label="Close room panel"
             >
-              ×
+              <IconClose size={16} />
             </button>
           </div>
 
-          <div className="rm-summary">
+          <div className="ca-rm-summary-grid">
             <div>
-              <span>TOURNAMENT</span>
+              <span>Tournament</span>
               <strong>{getTournamentName(selectedTournament)}</strong>
             </div>
-
             <div>
-              <span>TOURNAMENT ID</span>
-              <strong>#{selectedTournament.id}</strong>
+              <span>Tournament ID</span>
+              <strong className="mono">#{selectedTournament.id}</strong>
             </div>
-
             <div>
-              <span>JOINED PLAYERS</span>
-              <strong>{participantCount}</strong>
+              <span>Joined Players</span>
+              <strong className="tabular-nums">{participantCount}</strong>
             </div>
-
             <div>
-              <span>ROOM STATUS</span>
+              <span>Room Status</span>
               <strong className={roomPublished ? "ok" : "warn"}>
                 {roomPublished ? "Published" : "Not Published"}
               </strong>
@@ -930,106 +759,108 @@ const RoomManagement = () => {
           </div>
 
           {roomLoading ? (
-            <div className="rm-panel-loading">
-              <span className="rm-loader" />
-              Loading room details...
-            </div>
+            <div className="ca-skeleton ca-skeleton-row" />
           ) : (
-            <form className="rm-form" onSubmit={handleSaveRoom}>
-              <div className="rm-form-grid">
-                <label className="rm-field">
+            <form className="ca-rm-form" onSubmit={handleSaveRoom}>
+              <div className="ca-rm-form-grid">
+                <label className="ca-rm-field">
                   <span>BGMI Room ID *</span>
-
-                  <div className="rm-input-row">
+                  <div className="ca-rm-input-row">
                     <input
                       type="text"
+                      className="ca-input mono"
                       name="roomId"
                       placeholder="Enter BGMI Room ID"
                       value={roomId}
                       maxLength={MAX_FIELD_LENGTH}
                       autoComplete="off"
                       onChange={(event) => setRoomId(event.target.value)}
-                      disabled={busy}
+                      disabled={busy || !isOnline}
                     />
-
                     <button
                       type="button"
-                      className="rm-copy"
+                      className="ca-icon-btn"
                       onClick={() => copyValue("Room ID", roomId.trim())}
                       disabled={!roomId.trim()}
+                      aria-label="Copy Room ID"
                     >
-                      Copy
+                      <IconCopy size={15} />
                     </button>
                   </div>
                 </label>
 
-                <label className="rm-field">
+                <label className="ca-rm-field">
                   <span>BGMI Room Password *</span>
-
-                  <div className="rm-input-row">
+                  <div className="ca-rm-input-row">
                     <input
                       type="text"
+                      className="ca-input mono"
                       name="password"
                       placeholder="Enter BGMI Room Password"
                       value={password}
                       maxLength={MAX_FIELD_LENGTH}
                       autoComplete="off"
                       onChange={(event) => setPassword(event.target.value)}
-                      disabled={busy}
+                      disabled={busy || !isOnline}
                     />
-
                     <button
                       type="button"
-                      className="rm-copy"
+                      className="ca-icon-btn"
                       onClick={() => copyValue("Password", password.trim())}
                       disabled={!password.trim()}
+                      aria-label="Copy Password"
                     >
-                      Copy
+                      <IconCopy size={15} />
                     </button>
                   </div>
                 </label>
               </div>
 
-              <div className="rm-form-actions">
+              <div className="ca-rm-actions">
                 <button
                   type="button"
-                  className="rm-btn rm-btn-danger-outline"
+                  className="btn-danger"
                   onClick={handleClearRoom}
-                  disabled={busy || !roomPublished}
+                  disabled={busy || !roomPublished || !isOnline}
                 >
                   {clearing ? "Clearing..." : "Clear Room"}
                 </button>
 
                 <button
                   type="submit"
-                  className="rm-btn rm-btn-primary"
-                  disabled={busy || !roomId.trim() || !password.trim()}
+                  className="btn-primary"
+                  disabled={
+                    busy || !roomId.trim() || !password.trim() || !isOnline
+                  }
                 >
                   {saving
                     ? "Saving and Sharing..."
                     : roomPublished
-                      ? "Update & Share Room"
-                      : "Publish & Share Room"}
+                    ? "Update & Share Room"
+                    : "Publish & Share Room"}
                 </button>
               </div>
 
-              {roomPublished && (
-                <p className="rm-note ok">
-                  Room details are saved. Use “Update &amp; Share Room” to send
-                  updated details to players again.
-                </p>
-              )}
-
               {participantCount === 0 && (
-                <p className="rm-note warn">
-                  No players have joined this tournament yet, so there is
-                  nobody to notify.
+                <p className="page-subtitle" style={{ marginTop: 10 }}>
+                  Note: No players have joined this match yet, so no push notifications will be dispatched.
                 </p>
               )}
             </form>
           )}
         </section>
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmState)}
+        title={confirmState?.title || "Confirm"}
+        message={confirmState?.message}
+        confirmLabel={confirmState?.confirmText || "Confirm"}
+        variant={confirmState?.variant || "danger"}
+        loading={busy}
+        onConfirm={() => closeConfirm(true)}
+        onCancel={() => closeConfirm(false)}
+      />
     </div>
   );
 };

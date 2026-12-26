@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Offline — CRIMSON ARENA ADMIN</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        background-color: #090909;
+        color: #ffffff;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+      .offline-card {
+        width: 100%;
+        max-width: 440px;
+        background: #171719;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 16px;
+        padding: 32px 28px;
+        text-align: center;
+      }
+      .offline-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        border-radius: 6px;
+        background: rgba(243, 38, 54, 0.14);
+        border: 1px solid rgba(243, 38, 54, 0.35);
+        color: #ff6b76;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        margin-bottom: 18px;
+      }
+      .offline-title {
+        margin: 0 0 10px;
+        font-size: 22px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+      }
+      .offline-copy {
+        margin: 0 0 24px;
+        font-size: 14px;
+        line-height: 1.6;
+        color: #a1a1aa;
+      }
+      .offline-actions {
+        display: flex;
+        gap: 12px;
+        justify-content: center;
+      }
+      .retry-btn {
+        appearance: none;
+        border: none;
+        border-radius: 10px;
+        background: #f32636;
+        color: #ffffff;
+        padding: 12px 22px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .retry-btn:hover {
+        background: #d91c2b;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="offline-card">
+      <div class="offline-badge">Connection Required</div>
+      <h1 class="offline-title">Crimson Arena Admin is Offline</h1>
+      <p class="offline-copy">
+        Live tournament controls, deposit verifications, and payout approvals require an active network connection. Cached admin records are withheld for security.
+      </p>
+      <div class="offline-actions">
+        <button class="retry-btn" type="button" onclick="window.location.reload()">
+          Retry Connection
+        </button>
+      </div>
+    </main>
+  </body>
+</html>

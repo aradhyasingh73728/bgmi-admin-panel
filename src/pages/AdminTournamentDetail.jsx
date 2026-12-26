@@ -1,4 +1,3 @@
-
 import React, {
   useCallback,
   useEffect,
@@ -8,20 +7,32 @@ import React, {
 } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import axios from "axios";
+import CardStat from "../components/CardStat";
+import ConfirmModal from "../components/ConfirmModal";
+import {
+  IconAlert,
+  IconClose,
+  IconMedal,
+  IconRefresh,
+  IconSearch,
+  IconShield,
+  IconSwords,
+  IconTrophy,
+  IconUsers,
+} from "../components/Icons";
+import { getAdminToken, logoutAdmin } from "../utils/auth";
+import { useOnlineStatus } from "../utils/pwa";
+import { formatINR, useDebounce } from "../utils/security";
 import "./AdminTournamentDetail.css";
 
-// ============================================================
-// API CONFIGURATION
-// ============================================================
-
 const ADMIN_API_BASE =
-  window.location.hostname === "localhost"
+  window.location.hostname === "localhost" ||
+  window.location.hostname === "127.0.0.1"
     ? "http://localhost:5004"
     : "https://bgmi-admin-dashboard-server-5004.onrender.com";
 
 const getAdminAuthConfig = () => {
-  const token = localStorage.getItem("adminToken");
-
+  const token = getAdminToken();
   return {
     headers: {
       Authorization: token ? `Bearer ${token}` : "",
@@ -29,23 +40,13 @@ const getAdminAuthConfig = () => {
   };
 };
 
-// ============================================================
-// HELPERS
-// ============================================================
-
-const currency = (value) =>
-  `₹${Number(value || 0).toLocaleString("en-IN")}`;
-
 const safeNumber = (value, fallback = 0) => {
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
 };
 
 const getPerKill = (tournament) =>
-  Math.max(
-    0,
-    safeNumber(tournament?.per_kill ?? tournament?.perKill ?? 0)
-  );
+  Math.max(0, safeNumber(tournament?.per_kill ?? tournament?.perKill ?? 0));
 
 const getWinnerPrize = (tournament) =>
   Math.max(
@@ -61,12 +62,8 @@ const getWinnerPrize = (tournament) =>
 
 const getMaxSlots = (tournament) => {
   const slots = safeNumber(
-    tournament?.max_slots ??
-      tournament?.maxSlots ??
-      tournament?.slots ??
-      50
+    tournament?.max_slots ?? tournament?.maxSlots ?? tournament?.slots ?? 50
   );
-
   return slots > 0 ? Math.floor(slots) : 50;
 };
 
@@ -98,21 +95,19 @@ const hasPaidResults = (results) =>
     const status = String(
       result?.status || result?.result_status || ""
     ).toLowerCase();
-
     return status === "paid" || status === "settled";
   });
-
-// ============================================================
-// COMPONENT
-// ============================================================
 
 const AdminTournamentDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const isOnline = useOnlineStatus();
 
   const [tournament, setTournament] = useState(null);
   const [users, setUsers] = useState([]);
   const [results, setResults] = useState({});
+  const [search, setSearch] = useState("");
+  const debouncedSearch = useDebounce(search, 200);
 
   const [loading, setLoading] = useState(true);
   const [actionId, setActionId] = useState("");
@@ -122,24 +117,22 @@ const AdminTournamentDetail = () => {
   const [message, setMessage] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
-  const [resultSystemAvailable, setResultSystemAvailable] =
-    useState(false);
-
-  const [serverResultsLocked, setServerResultsLocked] =
-    useState(false);
-
+  const [resultSystemAvailable, setResultSystemAvailable] = useState(false);
+  const [serverResultsLocked, setServerResultsLocked] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null);
 
   const saveResultsLock = useRef(false);
   const settlementLock = useRef(false);
 
-  // ==========================================================
-  // LOAD TOURNAMENT
-  // ==========================================================
-
   const loadData = useCallback(async () => {
     if (!id) {
       setLoading(false);
+      return;
+    }
+
+    if (navigator.onLine === false) {
+      setLoading(false);
+      setErrorMsg("Offline mode — connect to load tournament details.");
       return;
     }
 
@@ -157,30 +150,19 @@ const AdminTournamentDetail = () => {
       );
 
       const data = response.data || {};
+      const incomingUsers = Array.isArray(data.users) ? data.users : [];
+      const incomingResults = Array.isArray(data.results) ? data.results : [];
 
-      const incomingUsers = Array.isArray(data.users)
-        ? data.users
-        : [];
-
-      const incomingResults = Array.isArray(data.results)
-        ? data.results
-        : [];
-
-      setResultSystemAvailable(
-        data.resultSystemAvailable !== false
-      );
+      setResultSystemAvailable(data.resultSystemAvailable !== false);
 
       const locked =
         hasPaidResults(incomingResults) ||
         isSettledTournament(data.tournament || {});
-
       setServerResultsLocked(locked);
 
       const resultMap = {};
-
       incomingResults.forEach((result) => {
-        resultMap[String(result.join_id)] =
-          normalizeResult(result);
+        resultMap[String(result.join_id)] = normalizeResult(result);
       });
 
       const mergedUsers = incomingUsers.map((user) => {
@@ -191,10 +173,7 @@ const AdminTournamentDetail = () => {
           resultStatus: saved?.status || "",
           kills:
             saved?.kills ??
-            Math.max(
-              0,
-              Math.floor(safeNumber(user.kills, 0))
-            ),
+            Math.max(0, Math.floor(safeNumber(user.kills, 0))),
           isWinner:
             saved?.isWinner ??
             (Boolean(user.is_winner) || user.status === "winner"),
@@ -208,38 +187,32 @@ const AdminTournamentDetail = () => {
       setUsers(mergedUsers);
 
       const nextDraft = {};
-
       mergedUsers.forEach((user) => {
         nextDraft[user.id] = {
-          kills: Math.max(
-            0,
-            Math.floor(safeNumber(user.kills, 0))
-          ),
+          kills: Math.max(0, Math.floor(safeNumber(user.kills, 0))),
           isWinner: Boolean(user.isWinner),
         };
       });
-
       setResults(nextDraft);
     } catch (error) {
-      console.error("TOURNAMENT DETAIL LOAD ERROR:", error);
+      if (error?.response?.status === 401 || error?.response?.status === 403) {
+        logoutAdmin(navigate);
+        return;
+      }
 
       setErrorMsg(
         error?.response?.data?.error ||
           error?.response?.data?.message ||
-          "Tournament data load nahi ho paaya."
+          "Unable to load tournament data."
       );
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, navigate]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
-
-  // ==========================================================
-  // TOURNAMENT CONFIG
-  // ==========================================================
 
   const perKill = getPerKill(tournament);
   const winnerPrize = getWinnerPrize(tournament);
@@ -248,20 +221,14 @@ const AdminTournamentDetail = () => {
   const entryFee = safeNumber(
     tournament?.entry_fee ?? tournament?.entryFee ?? 0
   );
-
   const prizePool = safeNumber(
     tournament?.prize_pool ?? tournament?.prizePool ?? 0
   );
 
-  // ==========================================================
-  // PLAYER FILTERS
-  // ==========================================================
-
   const activeUsers = useMemo(
     () =>
       users.filter(
-        (user) =>
-          String(user.status || "").toLowerCase() !== "rejected"
+        (user) => String(user.status || "").toLowerCase() !== "rejected"
       ),
     [users]
   );
@@ -276,60 +243,44 @@ const AdminTournamentDetail = () => {
     [activeUsers]
   );
 
-  // ==========================================================
-  // WINNER
-  // ==========================================================
+  const filteredUsers = useMemo(() => {
+    const q = debouncedSearch.trim().toLowerCase();
+    if (!q) return users;
+    return users.filter(
+      (user) =>
+        String(user.player_name || "").toLowerCase().includes(q) ||
+        String(user.profile_name || "").toLowerCase().includes(q) ||
+        String(user.bgmi_id || "").toLowerCase().includes(q) ||
+        String(user.profile_id || "").toLowerCase().includes(q)
+    );
+  }, [users, debouncedSearch]);
 
   const winnerId = useMemo(() => {
-    const winner = activeUsers.find(
-      (user) => results[user.id]?.isWinner
-    );
-
+    const winner = activeUsers.find((user) => results[user.id]?.isWinner);
     return winner?.id || "";
   }, [activeUsers, results]);
 
   const winnerName = useMemo(() => {
     if (!winnerId) return "Not selected";
-
     return (
-      activeUsers.find((user) => user.id === winnerId)
-        ?.player_name || "Unknown"
+      activeUsers.find((user) => user.id === winnerId)?.player_name || "Unknown"
     );
   }, [activeUsers, winnerId]);
-
-  // ==========================================================
-  // PAYOUT PREVIEW
-  // ==========================================================
 
   const previewTotal = useMemo(
     () =>
       activeUsers.reduce((total, user) => {
         const draft = results[user.id] || {};
-        const kills = Math.max(
-          0,
-          Math.floor(safeNumber(draft.kills, 0))
-        );
-
-        return (
-          total +
-          kills * perKill +
-          (draft.isWinner ? winnerPrize : 0)
-        );
+        const kills = Math.max(0, Math.floor(safeNumber(draft.kills, 0)));
+        return total + kills * perKill + (draft.isWinner ? winnerPrize : 0);
       }, 0),
     [activeUsers, results, perKill, winnerPrize]
   );
 
-  // ==========================================================
-  // RESULT LOCK
-  // ==========================================================
-
   const paidAlready = useMemo(
     () =>
       users.some((user) => {
-        const status = String(
-          user.resultStatus || ""
-        ).toLowerCase();
-
+        const status = String(user.resultStatus || "").toLowerCase();
         return status === "paid" || status === "settled";
       }),
     [users]
@@ -337,61 +288,41 @@ const AdminTournamentDetail = () => {
 
   const resultsLocked = paidAlready || serverResultsLocked;
 
-  // ==========================================================
-  // DRAFT UPDATE
-  // ==========================================================
-
   const updatePlayerDraft = (userId, patch) => {
     if (resultsLocked) return;
 
     setResults((prev) => ({
       ...prev,
       [userId]: {
-        kills: Math.max(
-          0,
-          Math.floor(safeNumber(prev[userId]?.kills, 0))
-        ),
+        kills: Math.max(0, Math.floor(safeNumber(prev[userId]?.kills, 0))),
         isWinner: Boolean(prev[userId]?.isWinner),
         ...patch,
       },
     }));
   };
 
-  // ==========================================================
-  // SELECT WINNER
-  // ==========================================================
-
   const selectWinner = (userId) => {
     if (resultsLocked) return;
 
     setResults((prev) => {
       const next = { ...prev };
-
       Object.keys(next).forEach((key) => {
-        next[key] = {
-          ...next[key],
-          isWinner: false,
-        };
+        next[key] = { ...next[key], isWinner: false };
       });
-
       if (next[userId]) {
-        next[userId] = {
-          ...next[userId],
-          isWinner: true,
-        };
+        next[userId] = { ...next[userId], isWinner: true };
       }
-
       return next;
     });
   };
 
-  // ==========================================================
-  // APPROVE / REJECT
-  // ==========================================================
-
   const updateJoinStatus = async (userId, status) => {
-    const actionKey = `${status}:${userId}`;
+    if (!isOnline) {
+      setErrorMsg("Offline mode — connect to approve or reject players.");
+      return;
+    }
 
+    const actionKey = `${status}:${userId}`;
     setActionId(actionKey);
     setMessage("");
     setErrorMsg("");
@@ -403,7 +334,6 @@ const AdminTournamentDetail = () => {
           : status === "rejected"
           ? "reject"
           : "";
-
       if (!endpoint) return;
 
       const response = await axios.put(
@@ -411,10 +341,7 @@ const AdminTournamentDetail = () => {
           id
         )}/${endpoint}`,
         { userId },
-        {
-          ...getAdminAuthConfig(),
-          timeout: 10000,
-        }
+        { ...getAdminAuthConfig(), timeout: 10000 }
       );
 
       const updatedJoin = response.data?.join;
@@ -422,11 +349,7 @@ const AdminTournamentDetail = () => {
       setUsers((prev) =>
         prev.map((user) =>
           user.id === userId
-            ? {
-                ...user,
-                ...(updatedJoin || {}),
-                status,
-              }
+            ? { ...user, ...(updatedJoin || {}), status }
             : user
         )
       );
@@ -437,27 +360,27 @@ const AdminTournamentDetail = () => {
           : "Player rejected successfully."
       );
     } catch (error) {
-      console.error(`${status} failed:`, error);
-
+      if (error?.response?.status === 401 || error?.response?.status === 403) {
+        logoutAdmin(navigate);
+        return;
+      }
       setErrorMsg(
         error?.response?.data?.error ||
           error?.response?.data?.message ||
-          `Player ${status} failed.`
+          `Unable to ${status === "approved" ? "approve" : "reject"} player.`
       );
     } finally {
       setActionId("");
     }
   };
 
-  // ==========================================================
-  // DELETE PLAYER
-  // ==========================================================
-
   const handleDelete = async (userId) => {
     if (resultsLocked) {
-      setErrorMsg(
-        "Paid result wale player ko delete nahi kar sakte."
-      );
+      setErrorMsg("Players with paid results cannot be deleted.");
+      return;
+    }
+    if (!isOnline) {
+      setErrorMsg("Offline mode — connect to delete player records.");
       return;
     }
 
@@ -467,9 +390,7 @@ const AdminTournamentDetail = () => {
 
     try {
       await axios.delete(
-        `${ADMIN_API_BASE}/admin/tournament-joins/${encodeURIComponent(
-          id
-        )}`,
+        `${ADMIN_API_BASE}/admin/tournament-joins/${encodeURIComponent(id)}`,
         {
           ...getAdminAuthConfig(),
           data: { userId },
@@ -477,10 +398,7 @@ const AdminTournamentDetail = () => {
         }
       );
 
-      setUsers((prev) =>
-        prev.filter((user) => user.id !== userId)
-      );
-
+      setUsers((prev) => prev.filter((user) => user.id !== userId));
       setResults((prev) => {
         const next = { ...prev };
         delete next[userId];
@@ -489,34 +407,30 @@ const AdminTournamentDetail = () => {
 
       setMessage("Player join record deleted.");
     } catch (error) {
-      console.error("DELETE PLAYER ERROR:", error);
-
+      if (error?.response?.status === 401 || error?.response?.status === 403) {
+        logoutAdmin(navigate);
+        return;
+      }
       setErrorMsg(
         error?.response?.data?.error ||
           error?.response?.data?.message ||
-          "Player delete nahi ho paaya."
+          "Unable to delete player record."
       );
     } finally {
       setActionId("");
     }
   };
 
-  // ==========================================================
-  // SAVE / CALCULATE RESULTS
-  // ==========================================================
-
   const saveResults = async () => {
-    if (saveResultsLock.current) return;
+    if (saveResultsLock.current || !isOnline) return;
 
     if (!resultSystemAvailable) {
-      setErrorMsg(
-        "Result system database mein available nahi hai."
-      );
+      setErrorMsg("Result system is not configured in the backend database.");
       return;
     }
 
     if (!activeUsers.length) {
-      setErrorMsg("Koi active player nahi mila.");
+      setErrorMsg("No active players found for this tournament.");
       return;
     }
 
@@ -534,22 +448,15 @@ const AdminTournamentDetail = () => {
     setErrorMsg("");
 
     try {
-      // Fresh server-side state check before saving.
       const latestResponse = await axios.get(
-        `${ADMIN_API_BASE}/admin/tournament-joins/${encodeURIComponent(
-          id
-        )}`,
-        {
-          ...getAdminAuthConfig(),
-          timeout: 10000,
-        }
+        `${ADMIN_API_BASE}/admin/tournament-joins/${encodeURIComponent(id)}`,
+        { ...getAdminAuthConfig(), timeout: 10000 }
       );
 
       const latestData = latestResponse.data || {};
       const latestResults = Array.isArray(latestData.results)
         ? latestData.results
         : [];
-
       const latestTournament = latestData.tournament || {};
 
       if (
@@ -569,22 +476,14 @@ const AdminTournamentDetail = () => {
         (user) => results[user.id]?.isWinner
       );
 
-      if (
-        winnerPrize > 0 &&
-        selectedWinners.length !== 1
-      ) {
-        setErrorMsg("Exactly 1 winner select karo.");
+      if (winnerPrize > 0 && selectedWinners.length !== 1) {
+        setErrorMsg("Please select exactly 1 winner before saving.");
         return;
       }
 
       const payload = activeUsers.map((user) => ({
         joinId: user.id,
-        kills: Math.max(
-          0,
-          Math.floor(
-            safeNumber(results[user.id]?.kills, 0)
-          )
-        ),
+        kills: Math.max(0, Math.floor(safeNumber(results[user.id]?.kills, 0))),
         isWinner: Boolean(results[user.id]?.isWinner),
       }));
 
@@ -593,10 +492,7 @@ const AdminTournamentDetail = () => {
           id
         )}/save`,
         { results: payload },
-        {
-          ...getAdminAuthConfig(),
-          timeout: 15000,
-        }
+        { ...getAdminAuthConfig(), timeout: 15000 }
       );
 
       const savedResults = Array.isArray(response.data?.results)
@@ -606,10 +502,8 @@ const AdminTournamentDetail = () => {
       setUsers((prev) =>
         prev.map((user) => {
           const saved = savedResults.find(
-            (item) =>
-              String(item.join_id) === String(user.id)
+            (item) => String(item.join_id) === String(user.id)
           );
-
           if (!saved) return user;
 
           return {
@@ -625,21 +519,17 @@ const AdminTournamentDetail = () => {
       );
 
       setMessage(
-        `Results saved successfully. Total winning: ${currency(
+        `Results saved successfully. Total payout: ${formatINR(
           response.data?.totalWinning || 0
         )}`
       );
     } catch (error) {
       const serverError =
-        error?.response?.data?.error ||
-        error?.response?.data?.message ||
-        "";
+        error?.response?.data?.error || error?.response?.data?.message || "";
 
       if (
         error?.response?.status === 400 &&
-        /already settled|paid results cannot be edited/i.test(
-          serverError
-        )
+        /already settled|paid results cannot be edited/i.test(serverError)
       ) {
         setServerResultsLocked(true);
         await loadData();
@@ -650,64 +540,46 @@ const AdminTournamentDetail = () => {
         return;
       }
 
-      console.error("SAVE RESULTS ERROR:", error);
-
-      setErrorMsg(
-        serverError || "Results save nahi ho paaye."
-      );
+      setErrorMsg(serverError || "Unable to save results.");
     } finally {
       saveResultsLock.current = false;
       setSavingResults(false);
     }
   };
 
-  // ==========================================================
-  // CREDIT WINNING
-  // ==========================================================
-
-  const settleWinning = async () => {
-    if (settlementLock.current) return;
+  const settleWinning = () => {
+    if (settlementLock.current || !isOnline) return;
 
     if (!resultSystemAvailable) {
-      setErrorMsg(
-        "Result system database mein available nahi hai."
-      );
+      setErrorMsg("Result system is not configured in the backend database.");
       return;
     }
 
     if (resultsLocked) {
-      setErrorMsg(
-        "Is tournament ki winning already paid hai."
-      );
+      setErrorMsg("Winnings for this tournament have already been settled.");
       return;
     }
 
     const hasPendingResults = users.some(
-      (user) =>
-        String(user.resultStatus || "").toLowerCase() ===
-        "pending"
+      (user) => String(user.resultStatus || "").toLowerCase() === "pending"
     );
 
     if (!hasPendingResults) {
-      setErrorMsg("Pehle Save / Calculate Results karo.");
+      setErrorMsg("Please save and calculate results before crediting winnings.");
       return;
     }
 
     setConfirmAction({
       type: "settle",
-      title: "Credit Tournament Winning?",
-      description:
-        "Selected players ki winning unke wallet mein credit hogi. Is action ko sirf ek baar perform karein.",
+      title: "Credit Tournament Winnings?",
+      description: `Selected players will be credited ${formatINR(
+        previewTotal
+      )} in total directly to their wallets. This payout executes once and locks the tournament.`,
     });
   };
 
-  // ==========================================================
-  // CONFIRM ACTION
-  // ==========================================================
-
   const confirmPendingAction = async () => {
     if (!confirmAction) return;
-
     const action = confirmAction;
     setConfirmAction(null);
 
@@ -717,7 +589,7 @@ const AdminTournamentDetail = () => {
     }
 
     if (action.type === "settle") {
-      if (settlementLock.current) return;
+      if (settlementLock.current || !isOnline) return;
 
       settlementLock.current = true;
       setSettling(true);
@@ -730,28 +602,25 @@ const AdminTournamentDetail = () => {
             id
           )}/settle`,
           {},
-          {
-            ...getAdminAuthConfig(),
-            timeout: 20000,
-          }
+          { ...getAdminAuthConfig(), timeout: 20000 }
         );
 
         setMessage(
-          `Winning settled successfully. ${
+          `Winnings settled successfully. ${
             response.data?.paidCount ?? 0
-          } player(s) paid, total ${currency(
-            response.data?.totalPaid || 0
-          )}.`
+          } player(s) paid, total ${formatINR(response.data?.totalPaid || 0)}.`
         );
 
         await loadData();
       } catch (error) {
-        console.error("SETTLEMENT ERROR:", error);
-
+        if (error?.response?.status === 401 || error?.response?.status === 403) {
+          logoutAdmin(navigate);
+          return;
+        }
         setErrorMsg(
           error?.response?.data?.error ||
             error?.response?.data?.message ||
-            "Winning credit nahi ho paayi."
+            "Unable to credit tournament winnings."
         );
       } finally {
         settlementLock.current = false;
@@ -760,326 +629,286 @@ const AdminTournamentDetail = () => {
     }
   };
 
-  // ==========================================================
-  // LOADING
-  // ==========================================================
-
   if (loading) {
     return (
-      <div className="admin-tournament-page loading-state">
-        <div className="loading-card">
-          <div className="loading-spinner" />
-          <h2>Loading Tournament</h2>
-          <p>Players aur tournament data load ho raha hai...</p>
+      <div className="page ca-td-page">
+        <div className="ca-panel">
+          <div className="ca-skeleton ca-skeleton-row" />
+          <div className="ca-skeleton ca-skeleton-row" />
+          <div className="ca-skeleton ca-skeleton-row" />
         </div>
       </div>
     );
   }
-
-  // ==========================================================
-  // NOT FOUND
-  // ==========================================================
 
   if (!tournament) {
     return (
-      <div className="admin-tournament-page">
-        <div className="empty-card">
-          <div className="empty-card-icon">!</div>
-          <h2>Tournament Not Found</h2>
-          <p>
-            {errorMsg || "Tournament record available nahi hai."}
-          </p>
-          <button
-            type="button"
-            className="primary-btn"
-            onClick={() => navigate("/dashboard")}
-          >
-            ← Back to Dashboard
-          </button>
+      <div className="page ca-td-page">
+        <div className="ca-panel ca-empty-state">
+          <h4>Tournament Not Found</h4>
+          <p>{errorMsg || "This tournament record could not be located."}</p>
+          <div style={{ marginTop: 16 }}>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => navigate("/tournament-management")}
+            >
+              Back to Tournaments
+            </button>
+          </div>
         </div>
       </div>
     );
   }
 
-  // ==========================================================
-  // RENDER
-  // ==========================================================
-
   return (
-    <div className="admin-tournament-page">
-
-      {/* PAGE HEADER */}
-
-      <header className="page-head">
-        <div className="page-head-left">
-          <button
-            type="button"
-            className="back-btn"
-            onClick={() => navigate("/dashboard")}
-          >
-            ← Dashboard
-          </button>
-
-          <span className="eyebrow">
-            <span className="eyebrow-dot" />
-            TOURNAMENT CONTROL CENTER
-          </span>
-
-          <h1>{tournament.name || "BGMI Tournament"}</h1>
-
-          <p>
-            Tournament ID:{" "}
-            <strong>{tournament.id || id}</strong>
+    <div className="page ca-td-page">
+      <div className="page-header">
+        <div>
+          <div className="ca-td-breadcrumb">
+            <button
+              type="button"
+              className="btn-secondary ca-td-back-btn"
+              onClick={() => navigate("/tournament-management")}
+            >
+              Back to Tournaments
+            </button>
+            <span className="ca-badge ca-badge--neutral mono">
+              ID #{tournament.id || id}
+            </span>
+            <span
+              className={`ca-badge ${
+                tournament.is_visible === false
+                  ? "ca-badge--danger"
+                  : "ca-badge--success"
+              }`}
+            >
+              {tournament.is_visible === false ? "Hidden" : "Visible"}
+            </span>
+          </div>
+          <h2 className="page-title">{tournament.name || "BGMI Tournament"}</h2>
+          <p className="page-subtitle">
+            {tournament.mode || "Classic"} · {tournament.map || "Erangel"} ·{" "}
+            {tournament.teamType || tournament.team_type || "BGMI"} · Status:{" "}
+            {tournament.status || "Scheduled"}
           </p>
         </div>
 
-        <button
-          type="button"
-          className="refresh-tournament-btn"
-          onClick={loadData}
-          disabled={loading || savingResults || settling}
-        >
-          ↻ Refresh Data
-        </button>
-      </header>
-
-      {/* ALERTS */}
-
-      {(message || errorMsg) && (
-        <div
-          className={`admin-alert ${
-            errorMsg ? "error" : "success"
-          }`}
-          role="status"
-        >
-          <span className="alert-icon">
-            {errorMsg ? "!" : "✓"}
-          </span>
-          <span>{errorMsg || message}</span>
+        <div className="page-header-actions">
           <button
             type="button"
-            onClick={() => {
-              setMessage("");
-              setErrorMsg("");
-            }}
+            className="btn-refresh"
+            onClick={loadData}
+            disabled={loading || savingResults || settling || !isOnline}
+          >
+            <IconRefresh size={15} />
+            <span>Refresh Data</span>
+          </button>
+        </div>
+      </div>
+
+      {errorMsg && (
+        <div className="alert alert-error" role="alert">
+          <IconAlert size={16} />
+          <div style={{ flex: 1 }}>{errorMsg}</div>
+          <button
+            type="button"
+            className="ca-icon-btn"
+            onClick={() => setErrorMsg("")}
+            aria-label="Dismiss error"
+          >
+            <IconClose size={14} />
+          </button>
+        </div>
+      )}
+
+      {message && (
+        <div className="alert alert-success" role="status">
+          <div style={{ flex: 1 }}>{message}</div>
+          <button
+            type="button"
+            className="ca-icon-btn"
+            onClick={() => setMessage("")}
             aria-label="Dismiss message"
           >
-            ×
+            <IconClose size={14} />
           </button>
         </div>
       )}
 
-      {/* SETTLED NOTICE */}
-
       {resultsLocked && (
-        <div className="locked-notice">
-          <span>🔒</span>
+        <div className="alert alert-info" role="status">
+          <IconShield size={16} />
           <div>
-            <strong>Results Locked</strong>
-            <p>
-              This tournament is already settled. Paid results cannot
-              be edited or credited again.
-            </p>
+            <strong>Results Locked:</strong> This tournament has already been
+            settled. Paid payouts cannot be modified or credited again.
           </div>
         </div>
       )}
 
-      {/* TOURNAMENT OVERVIEW */}
-
-      <section className="hero-grid">
-
-        <div className="hero-card primary">
-          <div className="hero-topline">
-            <span className="tournament-status-label">
-              {tournament.status || "Scheduled"}
-            </span>
-            <span className="visibility-label">
-              {tournament.is_visible === false
-                ? "Hidden"
-                : "Visible"}
-            </span>
-          </div>
-
-          <div className="hero-title-row">
-            <div className="hero-tournament-info">
-              <h2>{tournament.name || "Tournament"}</h2>
-              <p>
-                {tournament.mode || "Classic"}
-                {" · "}
-                {tournament.map || "Erangel"}
-              </p>
-              <small>
-                {tournament.teamType ||
-                  tournament.team_type ||
-                  "BGMI"}
-              </small>
-            </div>
-
-            <div className="big-prize">
-              <span>PRIZE POOL</span>
-              <strong>{currency(prizePool)}</strong>
-            </div>
+      {!resultSystemAvailable && (
+        <div className="alert alert-warning" role="alert">
+          <IconAlert size={16} />
+          <div>
+            Result calculation service is currently unavailable in the backend database.
           </div>
         </div>
+      )}
 
-        <div className="stat-card">
-          <span className="stat-card-icon">₹</span>
-          <span className="stat-card-label">ENTRY FEE</span>
-          <strong>{currency(entryFee)}</strong>
-          <small>Per player</small>
-        </div>
+      <div className="stat-grid">
+        <CardStat
+          label="Prize Pool"
+          value={formatINR(prizePool)}
+          subtitle={`Entry Fee: ${formatINR(entryFee)}`}
+          accent="crimson"
+          icon={IconTrophy}
+        />
+        <CardStat
+          label="Per Kill"
+          value={formatINR(perKill)}
+          subtitle="Reward per elimination"
+          accent="amber"
+          icon={IconSwords}
+        />
+        <CardStat
+          label="Winner Prize"
+          value={formatINR(winnerPrize)}
+          subtitle={`Winner: ${winnerName}`}
+          accent="green"
+          icon={IconMedal}
+        />
+        <CardStat
+          label="Slots Filled"
+          value={`${users.length}/${maxSlots}`}
+          subtitle={`${Math.min(
+            100,
+            Math.round((users.length / maxSlots) * 100)
+          )}% capacity`}
+          accent="crimson"
+          icon={IconUsers}
+        />
+      </div>
 
-        <div className="stat-card">
-          <span className="stat-card-icon">⚔</span>
-          <span className="stat-card-label">PER KILL</span>
-          <strong>{currency(perKill)}</strong>
-          <small>Kill earning</small>
-        </div>
-
-        <div className="stat-card">
-          <span className="stat-card-icon">🏆</span>
-          <span className="stat-card-label">WINNER PRIZE</span>
-          <strong>{currency(winnerPrize)}</strong>
-          <small>Winner bonus</small>
-        </div>
-
-        <div className="stat-card">
-          <span className="stat-card-icon">▣</span>
-          <span className="stat-card-label">SLOTS FILLED</span>
-          <strong>
-            {users.length}/{maxSlots}
-          </strong>
-          <small>
-            {Math.min(
-              100,
-              Math.round((users.length / maxSlots) * 100)
-            )}
-            % filled
-          </small>
-        </div>
-
-      </section>
-
-      {/* RESULT TOOLBAR */}
-
-      <section className="results-toolbar">
-        <div className="results-toolbar-heading">
-          <span className="section-kicker">MATCH MANAGEMENT</span>
-          <h3>Match Results</h3>
-          <p>
-            Players ke kills enter karo aur winner select karo.
+      <div className="ca-panel ca-td-settlement-bar">
+        <div>
+          <h3>Match Payout Controls</h3>
+          <p className="page-subtitle">
+            Formula: (Kills × {formatINR(perKill)}) + Winner Prize ({formatINR(winnerPrize)}). Preview Total:{" "}
+            <strong className="tabular-nums" style={{ color: "#ffffff" }}>
+              {formatINR(previewTotal)}
+            </strong>
           </p>
         </div>
 
-        <div className="toolbar-right">
-          <div className="total-preview">
-            <span>PREVIEW PAYOUT</span>
-            <strong>{currency(previewTotal)}</strong>
-          </div>
-
+        <div className="ca-td-settlement-actions">
           <button
             type="button"
-            className="secondary-btn"
+            className="btn-secondary"
             onClick={saveResults}
             disabled={
               savingResults ||
               settling ||
               resultsLocked ||
-              !resultSystemAvailable
+              !resultSystemAvailable ||
+              !isOnline
             }
           >
             {savingResults
               ? "Saving..."
               : resultsLocked
-              ? "🔒 Results Locked"
-              : "▣ Save / Calculate"}
+              ? "Results Locked"
+              : "Save / Calculate"}
           </button>
 
           <button
             type="button"
-            className="primary-btn"
+            className="btn-primary"
             onClick={settleWinning}
             disabled={
               settling ||
               savingResults ||
               resultsLocked ||
-              !resultSystemAvailable
+              !resultSystemAvailable ||
+              !isOnline
             }
           >
             {settling
               ? "Crediting..."
               : resultsLocked
-              ? "✓ Winning Paid"
-              : "₹ Credit Winning"}
+              ? "Winnings Paid"
+              : "Credit Winnings"}
           </button>
         </div>
-      </section>
+      </div>
 
-      {/* RESULT SYSTEM WARNING */}
-
-      {!resultSystemAvailable && (
-        <div className="admin-alert error">
-          <span className="alert-icon">!</span>
-          <span>
-            Result system available nahi hai. Database result system
-            setup check karo.
+      <div className="ca-toolbar">
+        <div className="ca-search-box">
+          <span className="ca-search-icon">
+            <IconSearch size={16} />
           </span>
-        </div>
-      )}
-
-      {/* PLAYER TABLE */}
-
-      <section className="players-card">
-        <div className="table-headline">
-          <div>
-            <span className="section-kicker">PARTICIPANTS</span>
-            <h3>Players</h3>
-            <p>
-              {activeUsers.length} active players
-              {" · "}
-              {approvedUsers.length} approved
-            </p>
-          </div>
-
-          <div className="winner-note">
-            <span>🏆 CURRENT WINNER</span>
-            <strong>{winnerName}</strong>
-          </div>
+          <input
+            type="search"
+            className="ca-search-input"
+            placeholder="Search player name, BGMI ID, or profile ID..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search joined players"
+          />
+          {search && (
+            <button
+              type="button"
+              className="ca-search-clear"
+              onClick={() => setSearch("")}
+              aria-label="Clear search"
+            >
+              <IconClose size={14} />
+            </button>
+          )}
         </div>
 
-        <div className="table-scroll">
-          <table className="players-table">
-            <thead>
+        <div className="ca-td-counts tabular-nums">
+          <span>Active: {activeUsers.length}</span>
+          <span>Approved: {approvedUsers.length}</span>
+          <span>Total: {users.length}</span>
+        </div>
+      </div>
+
+      <div className="table-container">
+        <table className="data-table ca-td-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Player</th>
+              <th>BGMI ID</th>
+              <th>Profile ID</th>
+              <th>Status</th>
+              <th>Kills</th>
+              <th>Kill Payout</th>
+              <th>Winner</th>
+              <th>Total Winning</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredUsers.length === 0 ? (
               <tr>
-                <th>#</th>
-                <th>PLAYER</th>
-                <th>BGMI ID</th>
-                <th>PROFILE ID</th>
-                <th>STATUS</th>
-                <th>KILLS</th>
-                <th>KILL ₹</th>
-                <th>WINNER</th>
-                <th>TOTAL WINNING</th>
-                <th>ACTIONS</th>
+                <td colSpan="10">
+                  <div className="ca-empty-state">
+                    <h4>No Players Found</h4>
+                    <p>
+                      {search
+                        ? "Try clearing your search filter."
+                        : "No players have joined this tournament yet."}
+                    </p>
+                  </div>
+                </td>
               </tr>
-            </thead>
-
-            <tbody>
-              {users.map((user, index) => {
-                const draft = results[user.id] || {
-                  kills: 0,
-                  isWinner: false,
-                };
-
-                const kills = Math.max(
-                  0,
-                  Math.floor(safeNumber(draft.kills, 0))
-                );
-
+            ) : (
+              filteredUsers.map((user, index) => {
+                const draft = results[user.id] || { kills: 0, isWinner: false };
+                const kills = Math.max(0, Math.floor(safeNumber(draft.kills, 0)));
                 const killAmount = kills * perKill;
-                const winnerAmount = draft.isWinner
-                  ? winnerPrize
-                  : 0;
+                const winnerAmount = draft.isWinner ? winnerPrize : 0;
                 const totalWinning = killAmount + winnerAmount;
 
                 const busy =
@@ -1087,66 +916,49 @@ const AdminTournamentDetail = () => {
                   actionId === `rejected:${user.id}` ||
                   actionId === `delete:${user.id}`;
 
-                const status = String(
-                  user.status || "registered"
-                ).toLowerCase();
-
+                const status = String(user.status || "registered").toLowerCase();
                 const isRejected = status === "rejected";
+
+                const statusBadge =
+                  status === "approved" || status === "winner"
+                    ? "ca-badge--success"
+                    : status === "rejected"
+                    ? "ca-badge--danger"
+                    : "ca-badge--warning";
 
                 return (
                   <tr
                     key={user.id}
-                    className={draft.isWinner ? "winner-row" : ""}
+                    className={draft.isWinner ? "ca-td-winner-row" : ""}
                   >
-                    <td className="index-cell">
+                    <td className="mono tabular-nums">
                       {String(index + 1).padStart(2, "0")}
                     </td>
 
                     <td>
-                      <div className="player-main">
-                        <div className="player-avatar">
-                          {(user.player_name || "P")
-                            .charAt(0)
-                            .toUpperCase()}
-                        </div>
-                        <div>
-                          <strong>
-                            {user.player_name || "Unknown"}
-                          </strong>
-                          <span>
-                            {user.profile_name || "No profile name"}
-                          </span>
-                        </div>
+                      <div className="ca-td-player">
+                        <strong>{user.player_name || "Unknown"}</strong>
+                        <small>{user.profile_name || "No profile name"}</small>
                       </div>
                     </td>
 
-                    <td className="mono">
-                      {user.bgmi_id || "N/A"}
-                    </td>
-
-                    <td className="mono">
-                      {user.profile_id || "N/A"}
-                    </td>
+                    <td className="mono">{user.bgmi_id || "—"}</td>
+                    <td className="mono">{user.profile_id || "—"}</td>
 
                     <td>
-                      <span
-                        className={`status-pill status-${status.replace(
-                          /\s+/g,
-                          "-"
-                        )}`}
-                      >
-                        <span className="status-pill-dot" />
-                        {user.status || "Registered"}
-                      </span>
-
-                      {user.resultStatus === "paid" && (
-                        <span className="paid-mini">PAID</span>
-                      )}
+                      <div className="ca-td-status-stack">
+                        <span className={`ca-badge ${statusBadge}`}>
+                          {user.status || "Registered"}
+                        </span>
+                        {user.resultStatus === "paid" && (
+                          <span className="ca-badge ca-badge--success">PAID</span>
+                        )}
+                      </div>
                     </td>
 
                     <td>
                       <input
-                        className="kills-input"
+                        className="ca-input ca-td-kills-input tabular-nums"
                         type="number"
                         min="0"
                         step="1"
@@ -1155,9 +967,7 @@ const AdminTournamentDetail = () => {
                           updatePlayerDraft(user.id, {
                             kills: Math.max(
                               0,
-                              Math.floor(
-                                safeNumber(event.target.value, 0)
-                              )
+                              Math.floor(safeNumber(event.target.value, 0))
                             ),
                           })
                         }
@@ -1165,256 +975,117 @@ const AdminTournamentDetail = () => {
                           resultsLocked ||
                           isRejected ||
                           savingResults ||
-                          settling
+                          settling ||
+                          !isOnline
                         }
                         aria-label={`Kills for ${user.player_name || "player"}`}
                       />
                     </td>
 
-                    <td className="money-cell">
-                      {currency(killAmount)}
-                    </td>
+                    <td className="tabular-nums">{formatINR(killAmount)}</td>
 
                     <td>
                       <button
                         type="button"
-                        className={`winner-toggle ${
-                          draft.isWinner ? "selected" : ""
+                        className={`ca-td-sm-btn ${
+                          draft.isWinner ? "btn-primary" : "btn-secondary"
                         }`}
                         onClick={() => selectWinner(user.id)}
                         disabled={
                           resultsLocked ||
                           isRejected ||
                           savingResults ||
-                          settling
+                          settling ||
+                          !isOnline
                         }
                       >
-                        {draft.isWinner ? "🏆 Winner" : "Select"}
+                        {draft.isWinner ? "Winner" : "Select"}
                       </button>
                     </td>
 
                     <td>
-                      <strong className="winning-amount">
-                        {currency(totalWinning)}
+                      <strong className="tabular-nums ca-td-win-amt">
+                        {formatINR(totalWinning)}
                       </strong>
                     </td>
 
                     <td>
-                      <div className="row-actions">
+                      <div className="ca-td-row-actions">
                         <button
                           type="button"
-                          className="approve-small"
-                          onClick={() =>
-                            updateJoinStatus(user.id, "approved")
-                          }
+                          className="btn-success ca-td-sm-btn"
+                          onClick={() => updateJoinStatus(user.id, "approved")}
                           disabled={
                             busy ||
                             settling ||
                             resultsLocked ||
+                            !isOnline ||
                             ["approved", "winner", "loser", "rejected"].includes(
                               status
                             )
                           }
-                          title="Approve player"
                         >
-                          ✓
+                          Approve
                         </button>
 
                         <button
                           type="button"
-                          className="reject-small"
-                          onClick={() =>
-                            updateJoinStatus(user.id, "rejected")
-                          }
+                          className="btn-secondary ca-td-sm-btn"
+                          onClick={() => updateJoinStatus(user.id, "rejected")}
                           disabled={
                             busy ||
                             settling ||
                             resultsLocked ||
-                            isRejected
+                            isRejected ||
+                            !isOnline
                           }
-                          title="Reject player"
                         >
-                          ✕
+                          Reject
                         </button>
 
                         <button
                           type="button"
-                          className="delete-small"
+                          className="btn-danger ca-td-sm-btn"
                           onClick={() =>
                             setConfirmAction({
                               type: "delete",
                               userId: user.id,
                               title: "Delete Player Join?",
-                              description:
-                                `Remove ${user.player_name || "this player"} from this tournament? This action cannot be undone.`,
+                              description: `Remove ${
+                                user.player_name || "this player"
+                              } from this tournament? This action cannot be undone.`,
                             })
                           }
                           disabled={
-                            busy ||
-                            settling ||
-                            resultsLocked
+                            busy || settling || resultsLocked || !isOnline
                           }
-                          title="Delete player"
                         >
-                          🗑
+                          Delete
                         </button>
                       </div>
                     </td>
                   </tr>
                 );
-              })}
-
-              {!users.length && (
-                <tr>
-                  <td colSpan="10" className="no-players">
-                    <span>▣</span>
-                    <strong>No Players Found</strong>
-                    <small>
-                      Abhi tak kisi player ne tournament join nahi kiya.
-                    </small>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="players-table-footer">
-          <span>
-            Total records: <strong>{users.length}</strong>
-          </span>
-          <span>
-            Active: <strong>{activeUsers.length}</strong>
-          </span>
-          <span>
-            Approved: <strong>{approvedUsers.length}</strong>
-          </span>
-        </div>
-      </section>
-
-      {/* CALCULATION CARD */}
-
-      <section className="settlement-info">
-        <div className="settlement-info-main">
-          <span className="info-icon">∑</span>
-          <div>
-            <span className="section-kicker">PAYOUT FORMULA</span>
-            <h4>Winning Calculation</h4>
-            <p>
-              Total winning = (Kills × Per Kill) + Winner Prize
-            </p>
-          </div>
-        </div>
-
-        <div className="formula-box">
-          <span>EXAMPLE PAYOUT</span>
-          <strong>
-            5 × {currency(perKill)} + {currency(winnerPrize)}
-            {" = "}
-            {currency(5 * perKill + winnerPrize)}
-          </strong>
-        </div>
-      </section>
-
-      {/* SETTLEMENT SECURITY CARD */}
-
-      <section className="settlement-info security-settlement">
-        <div className="settlement-info-main">
-          <span className="info-icon">🔐</span>
-          <div>
-            <span className="section-kicker">PAYMENT PROTECTION</span>
-            <h4>Safe Settlement</h4>
-            <p>
-              Results pehle save hote hain. Uske baad winning server-side
-              wallet mein credit hoti hai. Paid results ko dobara credit
-              karne se system block karta hai.
-            </p>
-          </div>
-        </div>
-
-        <div className="formula-box current-winner-box">
-          <span>CURRENT WINNER</span>
-          <strong>{winnerName}</strong>
-        </div>
-      </section>
-
-      {/* CONFIRMATION MODAL */}
-
-      {confirmAction && (
-        <div
-          className="tournament-modal-overlay"
-          onClick={() => {
-            if (!settling && !actionId) {
-              setConfirmAction(null);
-            }
-          }}
-        >
-          <div
-            className="tournament-confirm-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="tournament-confirm-title"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="confirm-modal-top-line" />
-
-            <button
-              type="button"
-              className="confirm-modal-close"
-              onClick={() => setConfirmAction(null)}
-              disabled={settling || Boolean(actionId)}
-              aria-label="Close confirmation"
-            >
-              ×
-            </button>
-
-            <div className="confirm-modal-icon">
-              {confirmAction.type === "settle" ? "₹" : "!"}
-            </div>
-
-            <span className="section-kicker">
-              CONFIRM ADMIN ACTION
-            </span>
-
-            <h3 id="tournament-confirm-title">
-              {confirmAction.title}
-            </h3>
-
-            <p>{confirmAction.description}</p>
-
-            {confirmAction.type === "settle" && (
-              <div className="confirm-amount">
-                <span>PREVIEW TOTAL PAYOUT</span>
-                <strong>{currency(previewTotal)}</strong>
-              </div>
+              })
             )}
+          </tbody>
+        </table>
+      </div>
 
-            <div className="confirm-modal-actions">
-              <button
-                type="button"
-                className="confirm-cancel-btn"
-                onClick={() => setConfirmAction(null)}
-                disabled={settling || Boolean(actionId)}
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                className="confirm-danger-btn"
-                onClick={confirmPendingAction}
-                disabled={settling || Boolean(actionId)}
-              >
-                {settling
-                  ? "Processing..."
-                  : confirmAction.type === "settle"
-                  ? "Confirm Credit"
-                  : "Yes, Delete Player"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmModal
+        open={Boolean(confirmAction)}
+        title={confirmAction?.title || "Confirm"}
+        message={confirmAction?.description}
+        confirmLabel={
+          confirmAction?.type === "settle"
+            ? "Confirm & Credit"
+            : "Delete Player"
+        }
+        variant={confirmAction?.type === "settle" ? "primary" : "danger"}
+        loading={settling || Boolean(actionId)}
+        onConfirm={confirmPendingAction}
+        onCancel={() => setConfirmAction(null)}
+      />
     </div>
   );
 };

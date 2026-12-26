@@ -1,58 +1,44 @@
-
-/* =========================================
-   BGMI ESPORTS ADMIN TOPBAR
-========================================= */
+/* CRIMSON ARENA — TOPBAR */
 
 .topbar {
   width: 100%;
-  min-height: 82px;
+  min-height: var(--ca-topbar-height, 70px);
   padding: 12px 26px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
-
-  background: linear-gradient(
-    110deg,
-    #111c24 0%,
-    #0c141c 55%,
-    #101b22 100%
-  );
-
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  box-shadow: 0 5px 22px rgba(0, 0, 0, 0.22);
-
-  position: relative;
-  z-index: 50;
-  box-sizing: border-box;
-  font-family: "Inter", "Segoe UI", sans-serif;
+  gap: 16px;
+  background: rgba(13, 13, 15, 0.92);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  position: sticky;
+  top: 0;
+  z-index: 900;
 }
-
-/* TOPBAR LEFT */
 
 .topbar-left {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
 }
 
-.topbar-heading-icon {
-  width: 46px;
-  height: 46px;
-  min-width: 46px;
-
-  display: flex;
+.topbar-menu-btn {
+  display: none;
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #171719;
+  color: #ffffff;
   align-items: center;
   justify-content: center;
+  cursor: pointer;
+}
 
-  font-size: 23px;
-  border-radius: 12px;
-
-  background: rgba(0, 230, 118, 0.09);
-  border: 1px solid rgba(0, 230, 118, 0.22);
-
-  box-shadow: 0 0 18px rgba(0, 230, 118, 0.08);
+.topbar-menu-btn:hover {
+  border-color: #f32636;
 }
 
 .topbar-heading-content {
@@ -61,258 +47,146 @@
 
 .topbar-title {
   margin: 0;
-  color: #f4f8fc;
-  font-size: 20px;
-  font-weight: 800;
-  letter-spacing: 0.3px;
-  line-height: 1.3;
+  font-family: var(--ca-font-display, "Outfit", sans-serif);
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .topbar-subtitle {
-  margin: 5px 0 0;
-  color: #7f919f;
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 1px;
-  text-transform: uppercase;
+  margin: 2px 0 0;
+  font-size: 0.72rem;
+  color: #a1a1aa;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-
-/* TOPBAR RIGHT */
 
 .topbar-right {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 15px;
+  gap: 10px;
   flex-shrink: 0;
 }
 
-/* CLOCK */
+.topbar-conn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: 8px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.topbar-conn-pill--online {
+  background: rgba(34, 197, 94, 0.12);
+  border: 1px solid rgba(34, 197, 94, 0.28);
+  color: #86efac;
+}
+
+.topbar-conn-pill--offline {
+  background: rgba(243, 38, 54, 0.16);
+  border: 1px solid rgba(243, 38, 54, 0.42);
+  color: #fda4af;
+}
 
 .topbar-clock {
   display: flex;
   align-items: center;
-  gap: 10px;
-
-  padding: 9px 13px;
-
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  border-radius: 10px;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  background: #171719;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
 }
 
 .topbar-clock-icon {
-  color: #00e676;
-  font-size: 25px;
-  line-height: 1;
+  color: #f32636;
+  display: inline-flex;
 }
 
 .topbar-clock-content {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: baseline;
+  gap: 6px;
 }
 
 .topbar-time {
-  color: #e7edf3;
-  font-size: 12px;
-  font-weight: 700;
+  color: #ffffff;
+  font-family: var(--ca-font-mono, monospace);
+  font-size: 0.76rem;
+  font-weight: 600;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 
 .topbar-timezone {
-  color: #7d918a;
-  font-size: 9px;
+  color: #71717a;
+  font-size: 0.68rem;
   font-weight: 700;
-  letter-spacing: 1px;
+  letter-spacing: 0.06em;
 }
-
-/* ADMIN BADGE */
-
-.topbar-badge {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-
-  padding: 9px 13px;
-
-  color: #00ed83;
-  background: rgba(0, 230, 118, 0.09);
-  border: 1px solid rgba(0, 230, 118, 0.24);
-  border-radius: 8px;
-
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 1px;
-  white-space: nowrap;
-}
-
-.topbar-status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #00e676;
-  box-shadow: 0 0 9px #00e676;
-}
-
-/* LOGOUT BUTTON */
 
 .logout-btn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-
-  min-height: 40px;
-  padding: 0 17px;
-
-  color: #ffffff;
-  background: linear-gradient(135deg, #d94343, #a92132);
-
-  border: 1px solid rgba(255, 100, 100, 0.3);
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 14px;
   border-radius: 9px;
-
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-
+  border: 1px solid rgba(243, 38, 54, 0.35);
+  background: rgba(243, 38, 54, 0.14);
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 600;
   cursor: pointer;
-
-  transition:
-    transform 0.25s ease,
-    box-shadow 0.25s ease,
-    background 0.25s ease;
-}
-
-.logout-icon {
-  font-size: 18px;
-  line-height: 1;
+  transition: background 0.18s ease, border-color 0.18s ease;
 }
 
 .logout-btn:hover {
-  background: linear-gradient(135deg, #f04d4d, #c52639);
-  transform: translateY(-2px);
-  box-shadow: 0 5px 16px rgba(220, 45, 60, 0.25);
+  background: #f32636;
+  border-color: #f32636;
 }
 
-.logout-btn:active {
-  transform: scale(0.96);
-}
-
-.logout-btn:focus-visible {
-  outline: 2px solid #ff7777;
-  outline-offset: 3px;
-}
-
-/* TABLET */
-
-@media (max-width: 1000px) {
+@media (max-width: 960px) {
   .topbar {
-    padding: 12px 18px;
-    gap: 12px;
+    padding: 10px 16px;
   }
 
-  .topbar-title {
-    font-size: 17px;
-  }
-
-  .topbar-right {
-    gap: 9px;
+  .topbar-menu-btn {
+    display: inline-flex;
   }
 
   .topbar-clock {
-    padding: 8px 10px;
+    display: none;
   }
 }
 
-/* MOBILE */
-
-@media (max-width: 650px) {
+@media (max-width: 540px) {
   .topbar {
-    min-height: auto;
-    padding: 13px;
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 13px;
-  }
-
-  .topbar-left {
-    width: 100%;
-  }
-
-  .topbar-heading-icon {
-    width: 39px;
-    height: 39px;
-    min-width: 39px;
-    font-size: 20px;
-  }
-
-  .topbar-title {
-    font-size: 16px;
+    padding: 10px 12px;
+    gap: 10px;
   }
 
   .topbar-subtitle {
-    font-size: 9px;
-    letter-spacing: 0.6px;
+    display: none;
   }
 
-  .topbar-right {
-    width: 100%;
-    justify-content: space-between;
-    gap: 7px;
-    flex-wrap: wrap;
-  }
-
-  .topbar-clock {
-    padding: 7px 9px;
-    gap: 7px;
-  }
-
-  .topbar-time {
-    font-size: 10px;
-  }
-
-  .topbar-timezone {
-    font-size: 8px;
-  }
-
-  .topbar-clock-icon {
-    font-size: 20px;
-  }
-
-  .topbar-badge {
-    padding: 8px 10px;
-    font-size: 10px;
+  .logout-label {
+    display: none;
   }
 
   .logout-btn {
-    min-height: 36px;
-    padding: 0 12px;
-    font-size: 11px;
-  }
-}
-
-/* SMALL MOBILE */
-
-@media (max-width: 380px) {
-  .topbar-right {
-    gap: 6px;
-  }
-
-  .topbar-clock {
-    flex: 1;
-  }
-
-  .topbar-time {
-    font-size: 9px;
-  }
-
-  .topbar-badge {
-    padding: 8px;
-  }
-
-  .logout-btn {
-    padding: 0 9px;
+    width: 38px;
+    padding: 0;
   }
 }
