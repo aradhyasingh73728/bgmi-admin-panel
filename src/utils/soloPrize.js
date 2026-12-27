@@ -96,3 +96,102 @@ export const calculateSoloPayouts = (collectionAmount, playerCount = 10) => {
     },
   };
 };
+
+const CLOSED_TOURNAMENT_STATUSES = new Set(["completed", "paid", "cancelled"]);
+
+export const hasPartialPaidSession = (tournament, extraSessions = null) => {
+  const norm = (val) => String(val ?? "").trim().toLowerCase();
+
+  if (
+    tournament?.has_partial_paid_session === true ||
+    tournament?.partial_paid === true
+  ) {
+    return true;
+  }
+
+  if (
+    norm(tournament?.session_status) === "partial_paid" ||
+    norm(tournament?.payout_status) === "partial_paid" ||
+    norm(tournament?.match_session_status) === "partial_paid"
+  ) {
+    return true;
+  }
+
+  const embeddedSessions = Array.isArray(tournament?.sessions)
+    ? tournament.sessions
+    : [];
+  if (embeddedSessions.some((s) => norm(s?.status) === "partial_paid")) {
+    return true;
+  }
+
+  if (
+    Array.isArray(extraSessions) &&
+    extraSessions.some((s) => norm(s?.status) === "partial_paid")
+  ) {
+    return true;
+  }
+
+  return false;
+};
+
+const SETTLED_SESSION_STATUSES = new Set(["paid", "cancelled_refunded"]);
+
+export const isSettledTournament = (tournament, extraSessions = null) => {
+  if (!tournament || typeof tournament !== "object") return false;
+  const norm = (val) => String(val ?? "").trim().toLowerCase();
+
+  const status = norm(tournament?.tournament_status ?? tournament?.status ?? "");
+  if (CLOSED_TOURNAMENT_STATUSES.has(status)) {
+    return true;
+  }
+
+  if (
+    SETTLED_SESSION_STATUSES.has(norm(tournament?.session_status)) ||
+    SETTLED_SESSION_STATUSES.has(norm(tournament?.payout_status)) ||
+    SETTLED_SESSION_STATUSES.has(norm(tournament?.match_session_status))
+  ) {
+    return true;
+  }
+
+  const sessionList = Array.isArray(extraSessions)
+    ? extraSessions
+    : Array.isArray(tournament?.sessions)
+    ? tournament.sessions
+    : [];
+
+  if (sessionList.length > 0) {
+    return sessionList.every((s) => SETTLED_SESSION_STATUSES.has(norm(s?.status)));
+  }
+
+  return false;
+};
+
+/**
+ * Strict Results & Payouts eligibility:
+ * - Explicitly "Live" (case-insensitive) -> eligible (unless all sessions are already settled).
+ * - Completed / Paid / Cancelled -> eligible ONLY when an in-progress
+ *   partial_paid session still needs remaining rank payouts finished.
+ * - Upcoming, Open, Published, Scheduled, Draft, Hidden, etc. -> hidden.
+ */
+export const isEligibleForResults = (tournament, extraSessions = null) => {
+  if (!tournament || typeof tournament !== "object") return false;
+  const status = String(
+    tournament?.tournament_status ?? tournament?.status ?? "Draft"
+  )
+    .trim()
+    .toLowerCase();
+
+  if (status === "live") {
+    if (hasPartialPaidSession(tournament, extraSessions)) {
+      return true;
+    }
+    return !isSettledTournament(tournament, extraSessions);
+  }
+
+  if (CLOSED_TOURNAMENT_STATUSES.has(status)) {
+    return hasPartialPaidSession(tournament, extraSessions);
+  }
+
+  return false;
+};
+

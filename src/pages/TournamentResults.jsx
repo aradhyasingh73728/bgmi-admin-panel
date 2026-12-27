@@ -23,6 +23,8 @@ import { formatINR, useDebounce } from "../utils/security";
 import {
   buildMatchKey,
   calculateSoloPayouts,
+  hasPartialPaidSession,
+  isEligibleForResults,
   isSoloDynamicMode,
   normalizeDatePart,
   normalizeTimePart,
@@ -50,35 +52,6 @@ const toNumber = (value) => {
   return Number.isFinite(number) ? number : 0;
 };
 
-function getIndiaDate() {
-  const parts = new Intl.DateTimeFormat("en", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-
-  const values = Object.fromEntries(
-    parts.map((part) => [part.type, part.value])
-  );
-  return `${values.year}-${values.month}-${values.day}`;
-}
-
-const isEligibleForResults = (tournament) => {
-  const status = normalizeStatus(getTournamentStatus(tournament));
-  // Solo dynamic matches stay selectable across dates so sessions can always be settled or refunded
-  if (isSoloDynamicMode(tournament)) {
-    return status !== "draft";
-  }
-
-  // Legacy Duo/Squad/TDM behavior preserved strictly
-  const today = getIndiaDate();
-  const tournamentDate = String(tournament?.date || "").slice(0, 10);
-  return (
-    tournamentDate === today &&
-    (status === "live" || status === "completed")
-  );
-};
 
 const getMatchType = (tournament) => {
   const value = String(
@@ -355,7 +328,65 @@ const TournamentResults = () => {
       const allTournaments = Array.isArray(data.tournaments)
         ? data.tournaments
         : [];
-      const eligibleTournaments = allTournaments.filter(isEligibleForResults);
+
+      // Probe sessions only for closed Solo tournaments lacking embedded session info
+      // so an in-progress partial_paid session stays visible after refresh.
+      const closedSoloToProbe = allTournaments
+        .filter((item) => {
+          const st = normalizeStatus(getTournamentStatus(item));
+          return (
+            isSoloDynamicMode(item) &&
+            ["completed", "paid", "cancelled"].includes(st) &&
+            !hasPartialPaidSession(item) &&
+            !Array.isArray(item?.sessions) &&
+            item?.has_partial_paid_session !== false &&
+            !item?.session_status &&
+            !item?.payout_status &&
+            !item?.match_session_status &&
+            Boolean(getTournamentId(item))
+          );
+        })
+        .slice(0, 15);
+
+      const probedById = new Map();
+      if (closedSoloToProbe.length > 0) {
+        const probeResults = await Promise.allSettled(
+          closedSoloToProbe.map(async (item) => {
+            const tid = getTournamentId(item);
+            const sessionData = await apiRequest(
+              `/api/admin/tournaments/${encodeURIComponent(tid)}/sessions`
+            );
+            const sessionList = Array.isArray(sessionData?.sessions)
+              ? sessionData.sessions
+              : [];
+            return { tid: String(tid), sessionList };
+          })
+        );
+
+        probeResults.forEach((result) => {
+          if (result.status === "fulfilled") {
+            const { tid, sessionList } = result.value;
+            probedById.set(tid, sessionList);
+          }
+        });
+      }
+
+      const hydratedTournaments = allTournaments.map((item) => {
+        const tid = String(getTournamentId(item));
+        if (!probedById.has(tid)) return item;
+        const sessionList = probedById.get(tid);
+        return {
+          ...item,
+          sessions: sessionList,
+          has_partial_paid_session: sessionList.some(
+            (s) => normalizeStatus(s?.status) === "partial_paid"
+          ),
+        };
+      });
+
+      const eligibleTournaments = hydratedTournaments.filter((item) =>
+        isEligibleForResults(item)
+      );
 
       setTournaments(eligibleTournaments);
 
@@ -367,7 +398,7 @@ const TournamentResults = () => {
         return (
           eligibleTournaments.find(
             (item) => String(getTournamentId(item)) === String(previousId)
-          ) || eligibleTournaments[0]
+          ) || null
         );
       });
 
@@ -487,6 +518,17 @@ const TournamentResults = () => {
             loadedPlayers,
             mergedTournament
           );
+
+          if (!isEligibleForResults(mergedTournament, finalSessions)) {
+            setTournaments((prev) =>
+              prev.filter((item) => String(getTournamentId(item)) !== String(id))
+            );
+            setSelectedTournament((prev) =>
+              String(getTournamentId(prev)) === String(id) ? null : prev
+            );
+            return;
+          }
+
           setSessions(finalSessions);
 
           const prevKey = normalizeMatchKey(selectedMatchKeyRef.current);
@@ -513,6 +555,16 @@ const TournamentResults = () => {
           soloDraftsBySessionRef.current[activeKey] = mergedRanks;
           setSoloRanks(mergedRanks);
         } else {
+          if (data.tournament && !isEligibleForResults(mergedTournament)) {
+            setTournaments((prev) =>
+              prev.filter((item) => String(getTournamentId(item)) !== String(id))
+            );
+            setSelectedTournament((prev) =>
+              String(getTournamentId(prev)) === String(id) ? null : prev
+            );
+            return;
+          }
+
           setSessions([]);
           selectedMatchKeyRef.current = "";
           setSelectedMatchKey("");
@@ -577,6 +629,17 @@ const TournamentResults = () => {
         loadedPlayers,
         merged
       );
+
+      if (!isEligibleForResults(merged, finalSessions)) {
+        setTournaments((prev) =>
+          prev.filter((item) => String(getTournamentId(item)) !== String(id))
+        );
+        setSelectedTournament((prev) =>
+          String(getTournamentId(prev)) === String(id) ? null : prev
+        );
+        return;
+      }
+
       setSessions(finalSessions);
 
       const currentKey = normalizeMatchKey(selectedMatchKeyRef.current);
@@ -597,6 +660,13 @@ const TournamentResults = () => {
       });
       soloDraftsBySessionRef.current[activeKey] = mergedRanks;
       setSoloRanks(mergedRanks);
+    } else if (data.tournament && !isEligibleForResults(merged)) {
+      setTournaments((prev) =>
+        prev.filter((item) => String(getTournamentId(item)) !== String(id))
+      );
+      setSelectedTournament((prev) =>
+        String(getTournamentId(prev)) === String(id) ? null : prev
+      );
     }
   };
 
@@ -854,10 +924,34 @@ const TournamentResults = () => {
         paid_ranks_count: data.paid_ranks_count ?? soloPaidRanksCount + 1,
       }));
 
+      let completionNote = "";
+      if (normalizeStatus(data.status) === "paid") {
+        try {
+          const completeData = await apiRequest(
+            `/api/admin/tournaments/${encodeURIComponent(tournamentId)}/complete`,
+            {
+              method: "POST",
+              body: JSON.stringify({}),
+            }
+          );
+          if (completeData?.tournament) {
+            setSelectedTournament((previous) =>
+              String(getTournamentId(previous)) === String(tournamentId)
+                ? { ...previous, ...completeData.tournament }
+                : previous
+            );
+          }
+          completionNote = " Tournament marked Completed and moved to History.";
+        } catch {
+          completionNote =
+            " All paying ranks are paid — click Complete Tournament to move it to History.";
+        }
+      }
+
       setSuccess(
         `Paid Rank #${rank}: ${formatINR(
           data.prize_paid ?? soloComputed.prizeByRank(rank)
-        )} credited to player wallet.`
+        )} credited to player wallet.${completionNote}`
       );
 
       await reloadCurrentPlayers();
@@ -992,12 +1086,36 @@ const TournamentResults = () => {
           data.paid_ranks_count ?? soloPaidRanksCount + items.length,
       }));
 
+      let completionNote = "";
+      if (normalizeStatus(data.status) === "paid") {
+        try {
+          const completeData = await apiRequest(
+            `/api/admin/tournaments/${encodeURIComponent(tournamentId)}/complete`,
+            {
+              method: "POST",
+              body: JSON.stringify({}),
+            }
+          );
+          if (completeData?.tournament) {
+            setSelectedTournament((previous) =>
+              String(getTournamentId(previous)) === String(tournamentId)
+                ? { ...previous, ...completeData.tournament }
+                : previous
+            );
+          }
+          completionNote = " Tournament marked Completed and moved to History.";
+        } catch {
+          completionNote =
+            " All paying ranks are paid — click Complete Tournament to move it to History.";
+        }
+      }
+
       setSuccess(
         `Atomic payout complete: ${
           data.paid_count ?? items.length
         } player(s) paid, total ${formatINR(
           data.total_paid ?? items.reduce((sum, i) => sum + i.prize, 0)
-        )} credited.`
+        )} credited.${completionNote}`
       );
 
       await reloadCurrentPlayers();
@@ -1342,14 +1460,22 @@ const TournamentResults = () => {
         throw new Error("Cancelled tournaments cannot be completed.");
       }
 
-      const unpaidPlayers = players.filter(
-        (player) => normalizeStatus(player.status) !== "paid"
-      );
-
-      if (unpaidPlayers.length > 0) {
-        throw new Error(
-          "All player payouts must be completed before completing the tournament."
+      if (isSoloSelected) {
+        if (soloSessionStatus !== "paid") {
+          throw new Error(
+            "Complete all paying Solo rank payouts before completing the tournament."
+          );
+        }
+      } else {
+        const unpaidPlayers = players.filter(
+          (player) => normalizeStatus(player.status) !== "paid"
         );
+
+        if (unpaidPlayers.length > 0) {
+          throw new Error(
+            "All player payouts must be completed before completing the tournament."
+          );
+        }
       }
 
       setActionLoading(true);
@@ -1482,7 +1608,7 @@ const TournamentResults = () => {
         <div>
           <h2 className="page-title">Tournament Results &amp; Payouts</h2>
           <p className="page-subtitle">
-            Solo mode pays ranks 1–{soloComputed.usedCount || 10} dynamically from actual joined players with manual per-rank approval. Duo, Squad, and TDM retain their existing payout flow.
+            Solo mode pays Top 10 ranks dynamically (with #4–10 equal split) from actual joined players with manual per-rank approval. Duo, Squad, and TDM retain their existing payout flow.
           </p>
         </div>
 
@@ -1540,8 +1666,10 @@ const TournamentResults = () => {
           <div className="ca-empty-state">
             <h4>No Eligible Matches</h4>
             <p>
-              Published Solo tournaments and today's Live/Completed Duo, Squad,
-              or TDM matches appear here.
+              Only Live tournaments appear here. Upcoming, Open, Published,
+              Scheduled, Draft, and Hidden matches stay hidden until set to Live.
+              Closed matches appear only if a partial_paid session still needs
+              remaining rank payouts.
             </p>
           </div>
         ) : (
@@ -1692,6 +1820,19 @@ const TournamentResults = () => {
                 >
                   Cancel &amp; Refund
                 </button>
+
+                {soloSessionStatus === "paid" &&
+                  !isCompleted &&
+                  !isCancelled && (
+                    <button
+                      type="button"
+                      className="btn-success"
+                      onClick={() => openConfirmModal("complete")}
+                      disabled={actionLoading || playersLoading || !isOnline}
+                    >
+                      Complete Tournament
+                    </button>
+                  )}
               </div>
             </div>
 
@@ -1752,9 +1893,9 @@ const TournamentResults = () => {
               icon={IconMedal}
             />
             <CardStat
-              label="Total Reward Points"
-              value={formatINR(soloComputed.pool)}
-              subtitle={`Sum of rank points: ${soloComputed.sumPrizes}`}
+              label="Total Payout Pool"
+              value={formatINR(soloComputed.sumPrizes)}
+              subtitle="Sum of rank prizes"
               accent="green"
               icon={IconTrophy}
             />

@@ -19,6 +19,9 @@ import {
 import {
   buildMatchKey,
   calculateSoloPayouts,
+  hasPartialPaidSession,
+  isEligibleForResults,
+  isSettledTournament,
   isSoloDynamicMode,
 } from "./utils/soloPrize";
 
@@ -231,6 +234,76 @@ describe("Solo reward points rules", () => {
     ]);
     expect(thirty.sumPrizes).toBe(399);
     expect(thirty.commission).toBe(201);
+  });
+
+  test("strict Live-only eligibility hides non-Live and closed tournaments unless partial_paid", () => {
+    expect(isEligibleForResults({ tournament_status: "Live" })).toBe(true);
+    expect(isEligibleForResults({ status: "live" })).toBe(true);
+    expect(isEligibleForResults({ status: "LIVE" })).toBe(true);
+
+    ["Upcoming", "Open", "Published", "Scheduled", "Draft", "Hidden", ""].forEach(
+      (st) => {
+        expect(isEligibleForResults({ status: st, mode: "Solo" })).toBe(false);
+        expect(isEligibleForResults({ tournament_status: st, mode: "Squad" })).toBe(
+          false
+        );
+      }
+    );
+
+    ["Completed", "Paid", "Cancelled"].forEach((st) => {
+      expect(isEligibleForResults({ status: st, mode: "Solo" })).toBe(false);
+      expect(
+        isEligibleForResults({ status: st, mode: "Solo", session_status: "paid" })
+      ).toBe(false);
+      expect(
+        isEligibleForResults({
+          status: st,
+          mode: "Solo",
+          session_status: "partial_paid",
+        })
+      ).toBe(true);
+      expect(
+        isEligibleForResults(
+          { status: st, mode: "Solo" },
+          [{ status: "partial_paid" }]
+        )
+      ).toBe(true);
+    });
+
+    expect(
+      hasPartialPaidSession({
+        status: "Completed",
+        sessions: [{ status: "paid" }, { status: "partial_paid" }],
+      })
+    ).toBe(true);
+    expect(
+      hasPartialPaidSession({
+        status: "Completed",
+        sessions: [{ status: "paid" }],
+      })
+    ).toBe(false);
+
+    expect(
+      isSettledTournament({ status: "Live", sessions: [{ status: "open" }] })
+    ).toBe(false);
+    expect(
+      isSettledTournament({
+        status: "Live",
+        sessions: [{ status: "partial_paid" }],
+      })
+    ).toBe(false);
+    expect(
+      isSettledTournament({ status: "Live", sessions: [{ status: "paid" }] })
+    ).toBe(true);
+    expect(
+      isEligibleForResults({ status: "Live", sessions: [{ status: "paid" }] })
+    ).toBe(false);
+    expect(
+      isEligibleForResults({
+        status: "Live",
+        sessions: [{ status: "partial_paid" }],
+      })
+    ).toBe(true);
   });
 });
 

@@ -30,6 +30,7 @@ import { formatINR, isSafeHttpUrl, useDebounce } from "../utils/security";
 import {
   SOLO_COMMISSION_PERCENT,
   calculateSoloPayouts,
+  isSettledTournament,
   isSoloDynamicMode,
 } from "../utils/soloPrize";
 import "./TournamentManagement.css";
@@ -274,13 +275,68 @@ const TournamentManagement = () => {
       setError("");
 
       const tournamentsTask = apiRequest("/api/admin/tournaments")
-        .then((result) => {
+        .then(async (result) => {
           if (requestId !== loadRequestRef.current) return;
+          const list = Array.isArray(result.tournaments)
+            ? result.tournaments
+            : [];
           hasLoadedTournamentsRef.current = true;
-          setTournaments(
-            Array.isArray(result.tournaments) ? result.tournaments : []
-          );
+          setTournaments(list);
           setLoading(false);
+
+          // Probe Solo match sessions for active tournaments with joined players
+          // so fully paid matches move to History even if backend kept status="Live".
+          const soloToProbe = list
+            .filter((item) => {
+              const st = item?.status || "Draft";
+              return (
+                isSoloDynamicMode(item) &&
+                !isLockedStatus(st) &&
+                Number(item?.joinedPlayers || 0) > 0 &&
+                !Array.isArray(item?.sessions) &&
+                !item?.session_status &&
+                !item?.payout_status &&
+                !item?.match_session_status &&
+                Boolean(item?.id)
+              );
+            })
+            .slice(0, 15);
+
+          if (soloToProbe.length === 0) return;
+
+          const probeResults = await Promise.allSettled(
+            soloToProbe.map(async (item) => {
+              const sessionData = await apiRequest(
+                `/api/admin/tournaments/${encodeURIComponent(item.id)}/sessions`
+              );
+              const sessionList = Array.isArray(sessionData?.sessions)
+                ? sessionData.sessions
+                : [];
+              return { id: String(item.id), sessionList };
+            })
+          );
+
+          if (requestId !== loadRequestRef.current) return;
+
+          const sessionsById = new Map();
+          probeResults.forEach((entry) => {
+            if (entry.status === "fulfilled" && entry.value.sessionList.length > 0) {
+              sessionsById.set(entry.value.id, entry.value.sessionList);
+            }
+          });
+
+          if (sessionsById.size === 0) return;
+
+          setTournaments((prev) =>
+            prev.map((item) => {
+              const foundSessions = sessionsById.get(String(item.id));
+              if (!foundSessions) return item;
+              return {
+                ...item,
+                sessions: foundSessions,
+              };
+            })
+          );
         })
         .catch((err) => {
           if (requestId !== loadRequestRef.current) return;
@@ -330,7 +386,7 @@ const TournamentManagement = () => {
       const date = String(tournament.date || "").slice(0, 10);
       const status = tournament.status || "Draft";
 
-      if (isLockedStatus(status) || !date) {
+      if (isLockedStatus(status) || isSettledTournament(tournament) || !date) {
         historyList.push(tournament);
         return;
       }
@@ -876,14 +932,13 @@ const TournamentManagement = () => {
     }
   };
 
-  const isHistoryTournament = (tournament) => {
-    const status = tournament?.status || "Draft";
-    const date = String(tournament?.date || "").slice(0, 10);
-    return (
-      activeSection === "history" ||
-      isLockedStatus(status) ||
-      Boolean(date && date < today)
-    );
+  const isClosedHistoryTournament = (tournament) => {
+    const status = String(
+      tournament?.tournament_status ?? tournament?.status ?? "Draft"
+    )
+      .trim()
+      .toLowerCase();
+    return status === "completed" || status === "cancelled";
   };
 
   const deleteTournament = async (tournament) => {
@@ -893,16 +948,14 @@ const TournamentManagement = () => {
     }
 
     const joined = Number(tournament.joinedPlayers || 0);
-    const historyDelete = isHistoryTournament(tournament);
+    const historyRemove = isClosedHistoryTournament(tournament);
 
     const confirmed = await askConfirm(
-      historyDelete
+      historyRemove
         ? {
-            title: "Delete from history (No Refund)?",
-            message:
-              `"${tournament.name}" (${tournament.id}) will be permanently deleted from tournament history. ` +
-              "NO refund will be issued and player wallet balances will NOT be changed. This action cannot be undone.",
-            confirmText: "Delete Without Refund",
+            title: "Remove from History?",
+            message: `"${tournament.name}" (${tournament.id}) will be removed from History. No refund will be issued, and no data is deleted.`,
+            confirmText: "Remove from History",
             variant: "danger",
           }
         : {
@@ -923,10 +976,10 @@ const TournamentManagement = () => {
     setActionId(tournament.id);
 
     try {
-      const endpoint = historyDelete
+      const endpoint = historyRemove
         ? `/api/admin/tournaments/${encodeURIComponent(
             tournament.id
-          )}?mode=history&noRefund=true`
+          )}?mode=history`
         : `/api/admin/tournaments/${encodeURIComponent(tournament.id)}`;
 
       const result = await apiRequest(endpoint, { method: "DELETE" });
@@ -940,8 +993,8 @@ const TournamentManagement = () => {
 
       notify(
         "success",
-        historyDelete
-          ? "Tournament deleted from history (no refund issued)."
+        historyRemove
+          ? "Tournament removed from History (no refund, no data deleted)."
           : `Tournament deleted. ${refundedPlayers} player${
               refundedPlayers === 1 ? "" : "s"
             } refunded, total ${formatINR(totalRefunded)}.`
@@ -949,7 +1002,25 @@ const TournamentManagement = () => {
 
       loadTournaments();
     } catch (err) {
-      notify("error", err.message || "Unable to delete the tournament.");
+      const msg = String(err?.message || "");
+      const blockedByPayment = /prize paid|refund done|cannot be deleted/i.test(
+        msg
+      );
+
+      if (!historyRemove && blockedByPayment) {
+        notify(
+          "error",
+          "Pay all prize ranks, Complete the tournament, then remove it from History."
+        );
+      } else {
+        notify(
+          "error",
+          msg ||
+            (historyRemove
+              ? "Unable to remove the tournament from History."
+              : "Unable to delete the tournament.")
+        );
+      }
     } finally {
       setActionId("");
     }
@@ -1214,7 +1285,12 @@ const TournamentManagement = () => {
                   const dailyActive = Boolean(dailyRules[tournament.id]?.active);
                   const nextDailyDate =
                     dailyRules[tournament.id]?.next_run_date || "";
-                  const isLocked = isLockedStatus(tournament.status);
+                  const isSettled = isSettledTournament(tournament);
+                  const isLocked = isLockedStatus(tournament.status) || isSettled;
+                  const displayStatus =
+                    isSettled && !isLockedStatus(tournament.status)
+                      ? "Completed"
+                      : tournament.status || "Draft";
                   const isVisible =
                     Boolean(tournament.published) && !tournament.is_hidden;
 
@@ -1283,8 +1359,8 @@ const TournamentManagement = () => {
                       <td>
                         <select
                           className="ca-select ca-tm-status-select"
-                          data-status={tournament.status || "Draft"}
-                          value={tournament.status || "Draft"}
+                          data-status={displayStatus}
+                          value={displayStatus}
                           disabled={busy || isLocked || !isOnline}
                           aria-label={`Status of ${tournament.name}`}
                           onChange={(event) =>
@@ -1385,8 +1461,8 @@ const TournamentManagement = () => {
                             onClick={() => deleteTournament(tournament)}
                             disabled={busy || !isOnline}
                           >
-                            {isHistoryTournament(tournament)
-                              ? "Delete History"
+                            {isClosedHistoryTournament(tournament)
+                              ? "Remove from History"
                               : "Delete"}
                           </button>
                         </div>
