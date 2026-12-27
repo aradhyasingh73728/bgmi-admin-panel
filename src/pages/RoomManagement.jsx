@@ -830,7 +830,10 @@ const RoomManagement = () => {
                   type="submit"
                   className="btn-primary"
                   disabled={
-                    busy || !roomId.trim() || !password.trim() || !isOnline
+                    busy ||
+                    !roomId.trim() ||
+                    !password.trim() ||
+                    !isOnline
                   }
                 >
                   {saving

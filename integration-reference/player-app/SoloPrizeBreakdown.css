@@ -1,0 +1,124 @@
+.spb-card {
+  background: #171719;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 16px;
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.spb-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.spb-kicker {
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  font-weight: 700;
+  color: #f32636;
+}
+
+.spb-title {
+  margin: 2px 0 0;
+  font-size: 1.05rem;
+}
+
+.spb-status {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.spb-status.warn {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.spb-status.ready {
+  background: rgba(34, 197, 94, 0.14);
+  color: #86efac;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+}
+
+.spb-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 10px;
+}
+
+.spb-metric {
+  background: #0f0f11;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.spb-metric-accent {
+  border-color: rgba(243, 38, 54, 0.45);
+}
+
+.spb-metric small {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  color: #a1a1aa;
+}
+
+.spb-metric strong {
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.spb-notice {
+  background: rgba(243, 38, 54, 0.1);
+  border: 1px solid rgba(243, 38, 54, 0.35);
+  color: #fecdd3;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.spb-ranks-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.spb-rank-row {
+  background: #0f0f11;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+.spb-rank-num {
+  color: #a1a1aa;
+  font-weight: 600;
+  font-size: 0.84rem;
+}
+
+.spb-rank-prize {
+  color: #86efac;
+  font-size: 0.9rem;
+}
+
+.spb-footnote {
+  margin: 0;
+  font-size: 0.75rem;
+  color: #a1a1aa;
+}

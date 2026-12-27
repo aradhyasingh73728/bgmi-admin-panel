@@ -23,6 +23,11 @@ import {
 import { getAdminToken, logoutAdmin } from "../utils/auth";
 import { useOnlineStatus } from "../utils/pwa";
 import { formatINR, useDebounce } from "../utils/security";
+import {
+  SOLO_COMMISSION_PERCENT,
+  calculateSoloPayouts,
+  isSoloDynamicMode,
+} from "../utils/soloPrize";
 import "./AdminTournamentDetail.css";
 
 const ADMIN_API_BASE =
@@ -214,8 +219,9 @@ const AdminTournamentDetail = () => {
     loadData();
   }, [loadData]);
 
-  const perKill = getPerKill(tournament);
-  const winnerPrize = getWinnerPrize(tournament);
+  const isSolo = isSoloDynamicMode(tournament || {});
+  const perKill = isSolo ? 0 : getPerKill(tournament);
+  const winnerPrize = isSolo ? 0 : getWinnerPrize(tournament);
   const maxSlots = getMaxSlots(tournament);
 
   const entryFee = safeNumber(
@@ -267,14 +273,25 @@ const AdminTournamentDetail = () => {
     );
   }, [activeUsers, winnerId]);
 
+  const soloCalc = useMemo(() => {
+    if (!isSolo) return null;
+    const paidCollection = activeUsers.reduce((sum, u) => {
+      const fee = safeNumber(u.entry_fee_paid ?? u.entry_fee, entryFee);
+      return sum + fee;
+    }, 0);
+    return calculateSoloPayouts(paidCollection, activeUsers.length);
+  }, [isSolo, activeUsers, entryFee]);
+
   const previewTotal = useMemo(
     () =>
-      activeUsers.reduce((total, user) => {
-        const draft = results[user.id] || {};
-        const kills = Math.max(0, Math.floor(safeNumber(draft.kills, 0)));
-        return total + kills * perKill + (draft.isWinner ? winnerPrize : 0);
-      }, 0),
-    [activeUsers, results, perKill, winnerPrize]
+      isSolo
+        ? soloCalc?.sumPrizes || 0
+        : activeUsers.reduce((total, user) => {
+            const draft = results[user.id] || {};
+            const kills = Math.max(0, Math.floor(safeNumber(draft.kills, 0)));
+            return total + kills * perKill + (draft.isWinner ? winnerPrize : 0);
+          }, 0),
+    [isSolo, soloCalc, activeUsers, results, perKill, winnerPrize]
   );
 
   const paidAlready = useMemo(
@@ -756,89 +773,151 @@ const AdminTournamentDetail = () => {
       )}
 
       <div className="stat-grid">
-        <CardStat
-          label="Prize Pool"
-          value={formatINR(prizePool)}
-          subtitle={`Entry Fee: ${formatINR(entryFee)}`}
-          accent="crimson"
-          icon={IconTrophy}
-        />
-        <CardStat
-          label="Per Kill"
-          value={formatINR(perKill)}
-          subtitle="Reward per elimination"
-          accent="amber"
-          icon={IconSwords}
-        />
-        <CardStat
-          label="Winner Prize"
-          value={formatINR(winnerPrize)}
-          subtitle={`Winner: ${winnerName}`}
-          accent="green"
-          icon={IconMedal}
-        />
-        <CardStat
-          label="Slots Filled"
-          value={`${users.length}/${maxSlots}`}
-          subtitle={`${Math.min(
-            100,
-            Math.round((users.length / maxSlots) * 100)
-          )}% capacity`}
-          accent="crimson"
-          icon={IconUsers}
-        />
+        {isSolo ? (
+          <>
+            <CardStat
+              label="Total Reward Points"
+              value={formatINR(soloCalc?.pool || 0)}
+              subtitle={`Entry Fee: ${formatINR(entryFee)} · Collection: ${formatINR(
+                soloCalc?.collection || 0
+              )}`}
+              accent="crimson"
+              icon={IconTrophy}
+            />
+            <CardStat
+              label="Commission"
+              value={`${SOLO_COMMISSION_PERCENT}%`}
+              subtitle={`Est. ${formatINR(soloCalc?.commission || 0)}`}
+              accent="amber"
+              icon={IconShield}
+            />
+            <CardStat
+              label="Paid Ranks"
+              value={`Top ${soloCalc?.usedCount || 0}`}
+              subtitle="Ranks 11+ receive ₹0"
+              accent="green"
+              icon={IconMedal}
+            />
+            <CardStat
+              label="Slots Filled"
+              value={`${users.length}/${maxSlots}`}
+              subtitle={`${Math.min(
+                100,
+                Math.round((users.length / maxSlots) * 100)
+              )}% capacity`}
+              accent="crimson"
+              icon={IconUsers}
+            />
+          </>
+        ) : (
+          <>
+            <CardStat
+              label="Prize Pool"
+              value={formatINR(prizePool)}
+              subtitle={`Entry Fee: ${formatINR(entryFee)}`}
+              accent="crimson"
+              icon={IconTrophy}
+            />
+            <CardStat
+              label="Per Kill"
+              value={formatINR(perKill)}
+              subtitle="Reward per elimination"
+              accent="amber"
+              icon={IconSwords}
+            />
+            <CardStat
+              label="Winner Prize"
+              value={formatINR(winnerPrize)}
+              subtitle={`Winner: ${winnerName}`}
+              accent="green"
+              icon={IconMedal}
+            />
+            <CardStat
+              label="Slots Filled"
+              value={`${users.length}/${maxSlots}`}
+              subtitle={`${Math.min(
+                100,
+                Math.round((users.length / maxSlots) * 100)
+              )}% capacity`}
+              accent="crimson"
+              icon={IconUsers}
+            />
+          </>
+        )}
       </div>
 
       <div className="ca-panel ca-td-settlement-bar">
-        <div>
-          <h3>Match Payout Controls</h3>
-          <p className="page-subtitle">
-            Formula: (Kills × {formatINR(perKill)}) + Winner Prize ({formatINR(winnerPrize)}). Preview Total:{" "}
-            <strong className="tabular-nums" style={{ color: "#ffffff" }}>
-              {formatINR(previewTotal)}
-            </strong>
-          </p>
-        </div>
+        {isSolo ? (
+          <>
+            <div>
+              <h3>Solo Dynamic Manual Payouts</h3>
+              <p className="page-subtitle">
+                Per-kill payout is removed for Solo mode. Use the Results &amp; Payouts page to pay winners rank by rank or manually cancel &amp; refund.
+              </p>
+            </div>
+            <div className="ca-td-settlement-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => navigate("/tournament-results")}
+              >
+                Open Results &amp; Payouts
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div>
+              <h3>Match Payout Controls</h3>
+              <p className="page-subtitle">
+                Formula: (Kills × {formatINR(perKill)}) + Winner Prize ({formatINR(winnerPrize)}). Preview Total:{" "}
+                <strong className="tabular-nums" style={{ color: "#ffffff" }}>
+                  {formatINR(previewTotal)}
+                </strong>
+              </p>
+            </div>
 
-        <div className="ca-td-settlement-actions">
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={saveResults}
-            disabled={
-              savingResults ||
-              settling ||
-              resultsLocked ||
-              !resultSystemAvailable ||
-              !isOnline
-            }
-          >
-            {savingResults
-              ? "Saving..."
-              : resultsLocked
-              ? "Results Locked"
-              : "Save / Calculate"}
-          </button>
+            <div className="ca-td-settlement-actions">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={saveResults}
+                disabled={
+                  savingResults ||
+                  settling ||
+                  resultsLocked ||
+                  !resultSystemAvailable ||
+                  !isOnline
+                }
+              >
+                {savingResults
+                  ? "Saving..."
+                  : resultsLocked
+                  ? "Results Locked"
+                  : "Save / Calculate"}
+              </button>
 
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={settleWinning}
-            disabled={
-              settling ||
-              savingResults ||
-              resultsLocked ||
-              !resultSystemAvailable ||
-              !isOnline
-            }
-          >
-            {settling
-              ? "Crediting..."
-              : resultsLocked
-              ? "Winnings Paid"
-              : "Credit Winnings"}
-          </button>
-        </div>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={settleWinning}
+                disabled={
+                  settling ||
+                  savingResults ||
+                  resultsLocked ||
+                  !resultSystemAvailable ||
+                  !isOnline
+                }
+              >
+                {settling
+                  ? "Crediting..."
+                  : resultsLocked
+                  ? "Winnings Paid"
+                  : "Credit Winnings"}
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       <div className="ca-toolbar">
@@ -882,17 +961,21 @@ const AdminTournamentDetail = () => {
               <th>BGMI ID</th>
               <th>Profile ID</th>
               <th>Status</th>
-              <th>Kills</th>
-              <th>Kill Payout</th>
-              <th>Winner</th>
-              <th>Total Winning</th>
+              {!isSolo && (
+                <>
+                  <th>Kills</th>
+                  <th>Kill Payout</th>
+                  <th>Winner</th>
+                  <th>Total Winning</th>
+                </>
+              )}
               <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             {filteredUsers.length === 0 ? (
               <tr>
-                <td colSpan="10">
+                <td colSpan={isSolo ? "6" : "10"}>
                   <div className="ca-empty-state">
                     <h4>No Players Found</h4>
                     <p>
@@ -929,7 +1012,7 @@ const AdminTournamentDetail = () => {
                 return (
                   <tr
                     key={user.id}
-                    className={draft.isWinner ? "ca-td-winner-row" : ""}
+                    className={!isSolo && draft.isWinner ? "ca-td-winner-row" : ""}
                   >
                     <td className="mono tabular-nums">
                       {String(index + 1).padStart(2, "0")}
@@ -956,58 +1039,62 @@ const AdminTournamentDetail = () => {
                       </div>
                     </td>
 
-                    <td>
-                      <input
-                        className="ca-input ca-td-kills-input tabular-nums"
-                        type="number"
-                        min="0"
-                        step="1"
-                        value={draft.kills}
-                        onChange={(event) =>
-                          updatePlayerDraft(user.id, {
-                            kills: Math.max(
-                              0,
-                              Math.floor(safeNumber(event.target.value, 0))
-                            ),
-                          })
-                        }
-                        disabled={
-                          resultsLocked ||
-                          isRejected ||
-                          savingResults ||
-                          settling ||
-                          !isOnline
-                        }
-                        aria-label={`Kills for ${user.player_name || "player"}`}
-                      />
-                    </td>
+                    {!isSolo && (
+                      <>
+                        <td>
+                          <input
+                            className="ca-input ca-td-kills-input tabular-nums"
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={draft.kills}
+                            onChange={(event) =>
+                              updatePlayerDraft(user.id, {
+                                kills: Math.max(
+                                  0,
+                                  Math.floor(safeNumber(event.target.value, 0))
+                                ),
+                              })
+                            }
+                            disabled={
+                              resultsLocked ||
+                              isRejected ||
+                              savingResults ||
+                              settling ||
+                              !isOnline
+                            }
+                            aria-label={`Kills for ${user.player_name || "player"}`}
+                          />
+                        </td>
 
-                    <td className="tabular-nums">{formatINR(killAmount)}</td>
+                        <td className="tabular-nums">{formatINR(killAmount)}</td>
 
-                    <td>
-                      <button
-                        type="button"
-                        className={`ca-td-sm-btn ${
-                          draft.isWinner ? "btn-primary" : "btn-secondary"
-                        }`}
-                        onClick={() => selectWinner(user.id)}
-                        disabled={
-                          resultsLocked ||
-                          isRejected ||
-                          savingResults ||
-                          settling ||
-                          !isOnline
-                        }
-                      >
-                        {draft.isWinner ? "Winner" : "Select"}
-                      </button>
-                    </td>
+                        <td>
+                          <button
+                            type="button"
+                            className={`ca-td-sm-btn ${
+                              draft.isWinner ? "btn-primary" : "btn-secondary"
+                            }`}
+                            onClick={() => selectWinner(user.id)}
+                            disabled={
+                              resultsLocked ||
+                              isRejected ||
+                              savingResults ||
+                              settling ||
+                              !isOnline
+                            }
+                          >
+                            {draft.isWinner ? "Winner" : "Select"}
+                          </button>
+                        </td>
 
-                    <td>
-                      <strong className="tabular-nums ca-td-win-amt">
-                        {formatINR(totalWinning)}
-                      </strong>
-                    </td>
+                        <td>
+                          <strong className="tabular-nums ca-td-win-amt">
+                            {formatINR(totalWinning)}
+                          </strong>
+                        </td>
+                      </>
+                    )}
 
                     <td>
                       <div className="ca-td-row-actions">

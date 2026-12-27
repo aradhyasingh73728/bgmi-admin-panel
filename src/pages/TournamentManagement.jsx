@@ -27,6 +27,11 @@ import {
 } from "../utils/auth";
 import { useOnlineStatus } from "../utils/pwa";
 import { formatINR, isSafeHttpUrl, useDebounce } from "../utils/security";
+import {
+  SOLO_COMMISSION_PERCENT,
+  calculateSoloPayouts,
+  isSoloDynamicMode,
+} from "../utils/soloPrize";
 import "./TournamentManagement.css";
 
 const API_BASE = getTournamentApiBase();
@@ -412,16 +417,24 @@ const TournamentManagement = () => {
           updated.mode = "Solo";
           updated.map = "Erangel";
           updated.perKill = "0";
+          updated.prizePool = "0";
           updated.totalSlots = "50";
         } else {
           updated.mode = "Solo";
           updated.map = "Erangel";
+          updated.perKill = "0";
+          updated.prizePool = "0";
           updated.totalSlots = "50";
         }
       }
 
-      if (name === "mode" && previous.type === "TDM") {
-        updated.totalSlots = String(getTdmSlots(value));
+      if (name === "mode") {
+        if (previous.type === "TDM") {
+          updated.totalSlots = String(getTdmSlots(value));
+        } else if (value === "Solo") {
+          updated.perKill = "0";
+          updated.prizePool = "0";
+        }
       }
 
       return updated;
@@ -497,35 +510,66 @@ const TournamentManagement = () => {
     };
   }, [showForm]);
 
+  const isSoloForm = isSoloDynamicMode({
+    mode: form.mode,
+    type: form.type,
+  });
+
   const commissionPreview = useMemo(() => {
+    if (isSoloForm) {
+      const entry = Number(form.entryFee || 0);
+      return {
+        collection: 0,
+        commission: 0,
+        pool: 0,
+        valid: Number.isFinite(entry) && entry > 0,
+      };
+    }
+
     const entry = Number(form.entryFee || 0);
     const prize = Number(form.prizePool || 0);
     const slots = Number(form.totalSlots || 0);
     const collection = entry * slots;
     const commission = collection - prize;
 
-    return { collection, commission, valid: commission >= 0 };
-  }, [form.entryFee, form.prizePool, form.totalSlots]);
+    return { collection, commission, pool: prize, valid: commission >= 0 };
+  }, [isSoloForm, form.entryFee, form.prizePool, form.totalSlots]);
 
   const validateForm = (payload) => {
+    const soloMode = isSoloDynamicMode({
+      mode: payload.mode,
+      type: payload.type,
+    });
+
     if (!payload.name) {
       throw new Error("Tournament name is required.");
     }
 
-    if (!Number.isFinite(payload.entryFee) || payload.entryFee < 0) {
-      throw new Error("Entry fee must be a valid amount.");
-    }
-
-    if (!Number.isFinite(payload.prizePool) || payload.prizePool < 0) {
-      throw new Error("Prize pool must be a valid amount.");
-    }
-
-    if (!Number.isFinite(payload.perKill) || payload.perKill < 0) {
-      throw new Error("Per-kill amount must be a valid amount.");
-    }
-
-    if (!Number.isInteger(payload.totalSlots) || payload.totalSlots < 1) {
-      throw new Error("Total slots must be a whole number of at least 1.");
+    if (soloMode) {
+      if (!Number.isFinite(payload.entryFee) || payload.entryFee <= 0) {
+        throw new Error("Entry fee must be greater than ₹0 for Solo tournaments.");
+      }
+      if (!Number.isInteger(payload.totalSlots) || payload.totalSlots < 1) {
+        throw new Error("Total slots must be a whole number of at least 1.");
+      }
+    } else {
+      if (!Number.isFinite(payload.entryFee) || payload.entryFee < 0) {
+        throw new Error("Entry fee must be a valid amount.");
+      }
+      if (!Number.isFinite(payload.prizePool) || payload.prizePool < 0) {
+        throw new Error("Prize pool must be a valid amount.");
+      }
+      if (!Number.isFinite(payload.perKill) || payload.perKill < 0) {
+        throw new Error("Per-kill amount must be a valid amount.");
+      }
+      if (!Number.isInteger(payload.totalSlots) || payload.totalSlots < 1) {
+        throw new Error("Total slots must be a whole number of at least 1.");
+      }
+      if (payload.entryFee * payload.totalSlots < payload.prizePool) {
+        throw new Error(
+          "The prize pool cannot exceed the total entry collection."
+        );
+      }
     }
 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.date || "")) {
@@ -538,12 +582,6 @@ const TournamentManagement = () => {
 
     if (!/^\d{2}:\d{2}$/.test(payload.time || "")) {
       throw new Error("Please select a valid tournament time.");
-    }
-
-    if (payload.entryFee * payload.totalSlots < payload.prizePool) {
-      throw new Error(
-        "The prize pool cannot exceed the total entry collection."
-      );
     }
 
     if (payload.image && !isSafeHttpUrl(payload.image)) {
@@ -584,6 +622,9 @@ const TournamentManagement = () => {
     setError("");
 
     try {
+      const entryFeeNum = Number(form.entryFee);
+      const totalSlotsNum = Number(form.totalSlots);
+
       const payload = {
         name: form.name.trim(),
         mode: form.mode,
@@ -591,10 +632,13 @@ const TournamentManagement = () => {
         map: form.map,
         date: form.date,
         time: form.time,
-        entryFee: Number(form.entryFee),
-        prizePool: Number(form.prizePool),
-        perKill: Number(form.perKill),
-        totalSlots: Number(form.totalSlots),
+        entryFee: entryFeeNum,
+        // Keep legacy DB columns intact: Solo stores perKill = 0 and prizePool = 0 (payouts calculated from actual joined players)
+        prizePool: isSoloForm ? 0 : Number(form.prizePool),
+        perKill: isSoloForm ? 0 : Number(form.perKill),
+        totalSlots: totalSlotsNum,
+        commissionPercent: isSoloForm ? SOLO_COMMISSION_PERCENT : undefined,
+        payoutModel: isSoloForm ? "solo_rank_10" : "legacy",
         image: form.image.trim(),
         description: form.description.trim(),
         status: form.status,
@@ -1182,7 +1226,20 @@ const TournamentManagement = () => {
                       <td>
                         <div className="ca-tm-money-cell tabular-nums">
                           <strong>{formatINR(tournament.entryFee)}</strong>
-                          <small>Prize: {formatINR(tournament.prizePool)}</small>
+                          {isSoloDynamicMode(tournament) ? (
+                            <small>
+                              Top 10 Reward Points · Base:{" "}
+                              {formatINR(
+                                calculateSoloPayouts(
+                                  Number(tournament.entryFee || 0) *
+                                    Number(tournament.joinedPlayers || 0),
+                                  Number(tournament.joinedPlayers || 0)
+                                ).pool
+                              )}
+                            </small>
+                          ) : (
+                            <small>Prize: {formatINR(tournament.prizePool)}</small>
+                          )}
                         </div>
                       </td>
 
@@ -1466,12 +1523,16 @@ const TournamentManagement = () => {
                 </label>
 
                 <label className="ca-tm-field">
-                  <span>Entry Fee Per Player (INR)</span>
+                  <span>
+                    {isSoloForm
+                      ? "Entry Fee Per Player (INR, > 0) *"
+                      : "Entry Fee Per Player (INR)"}
+                  </span>
                   <input
                     className="ca-input"
                     type="number"
                     name="entryFee"
-                    min="0"
+                    min={isSoloForm ? "0.01" : "0"}
                     step="0.01"
                     value={form.entryFee}
                     onChange={updateField}
@@ -1479,21 +1540,23 @@ const TournamentManagement = () => {
                   />
                 </label>
 
-                <label className="ca-tm-field">
-                  <span>Winner Prize (INR)</span>
-                  <input
-                    className="ca-input"
-                    type="number"
-                    name="prizePool"
-                    min="0"
-                    step="0.01"
-                    value={form.prizePool}
-                    onChange={updateField}
-                    required
-                  />
-                </label>
+                {!isSoloForm && (
+                  <label className="ca-tm-field">
+                    <span>Winner Prize (INR)</span>
+                    <input
+                      className="ca-input"
+                      type="number"
+                      name="prizePool"
+                      min="0"
+                      step="0.01"
+                      value={form.prizePool}
+                      onChange={updateField}
+                      required
+                    />
+                  </label>
+                )}
 
-                {form.type !== "TDM" && (
+                {!isSoloForm && form.type !== "TDM" && (
                   <label className="ca-tm-field">
                     <span>Per Kill (INR)</span>
                     <input
@@ -1511,7 +1574,9 @@ const TournamentManagement = () => {
 
                 <label className="ca-tm-field">
                   <span>
-                    {form.type === "TDM" ? "Total Players (Auto)" : "Total Slots"}
+                    {form.type === "TDM"
+                      ? "Total Players (Auto)"
+                      : "Total Slots"}
                   </span>
                   <input
                     className="ca-input"
@@ -1542,38 +1607,40 @@ const TournamentManagement = () => {
                   </select>
                 </label>
 
-                <div className="ca-tm-field ca-tm-field--full">
-                  <span>Collection &amp; Commission Preview</span>
-                  <div className="ca-tm-commission">
-                    <div>
-                      <small>Max Collection</small>
-                      <strong className="tabular-nums">
-                        {formatINR(commissionPreview.collection)}
-                      </strong>
+                {!isSoloForm && (
+                  <div className="ca-tm-field ca-tm-field--full">
+                    <span>Collection &amp; Commission Preview</span>
+                    <div className="ca-tm-commission">
+                      <div>
+                        <small>Max Collection</small>
+                        <strong className="tabular-nums">
+                          {formatINR(commissionPreview.collection)}
+                        </strong>
+                      </div>
+                      <div>
+                        <small>Winner Prize</small>
+                        <strong className="tabular-nums">
+                          {formatINR(form.prizePool)}
+                        </strong>
+                      </div>
+                      <div>
+                        <small>Admin Commission</small>
+                        <strong
+                          className={`tabular-nums ${
+                            commissionPreview.valid ? "ok" : "bad"
+                          }`}
+                        >
+                          {formatINR(commissionPreview.commission)}
+                        </strong>
+                      </div>
                     </div>
-                    <div>
-                      <small>Winner Prize</small>
-                      <strong className="tabular-nums">
-                        {formatINR(form.prizePool)}
-                      </strong>
-                    </div>
-                    <div>
-                      <small>Admin Commission</small>
-                      <strong
-                        className={`tabular-nums ${
-                          commissionPreview.valid ? "ok" : "bad"
-                        }`}
-                      >
-                        {formatINR(commissionPreview.commission)}
-                      </strong>
-                    </div>
+                    {!commissionPreview.valid && (
+                      <small className="ca-tm-error-hint">
+                        Prize pool exceeds maximum possible entry collection.
+                      </small>
+                    )}
                   </div>
-                  {!commissionPreview.valid && (
-                    <small className="ca-tm-error-hint">
-                      Prize pool exceeds maximum possible entry collection.
-                    </small>
-                  )}
-                </div>
+                )}
 
                 <label className="ca-tm-field ca-tm-field--full">
                   <span>Banner Image URL</span>

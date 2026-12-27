@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
 import CardStat from "../components/CardStat";
 import ConfirmModal from "../components/ConfirmModal";
 import {
@@ -9,8 +10,10 @@ import {
   IconTrophy,
   IconUsers,
 } from "../components/Icons";
+import { getAdminToken, logoutAdmin } from "../utils/auth";
 import { useOnlineStatus } from "../utils/pwa";
 import { formatINR, formatIST, useDebounce } from "../utils/security";
+import { isSoloDynamicMode } from "../utils/soloPrize";
 import "./TdmJoins.css";
 
 const API_URL = (
@@ -23,6 +26,7 @@ const API_URL = (
 const PAGE_SIZE = 25;
 
 const TdmJoins = () => {
+  const navigate = useNavigate();
   const isOnline = useOnlineStatus();
   const [joins, setJoins] = useState([]);
   const [rooms, setRooms] = useState({});
@@ -47,33 +51,54 @@ const TdmJoins = () => {
     setMessage({ type, text });
   };
 
-  const requestJson = async (url, options = {}) => {
-    let response;
-    try {
-      response = await fetch(url, options);
-    } catch {
-      throw new Error(
-        "Unable to connect to the server. Check your internet connection and try again."
-      );
-    }
+  const requestJson = useCallback(
+    async (url, options = {}) => {
+      const token = getAdminToken();
+      if (!token) {
+        logoutAdmin(navigate);
+        throw new Error("Admin session expired. Please log in again.");
+      }
 
-    let data = {};
-    try {
-      data = await response.json();
-    } catch {
-      data = {};
-    }
+      const headers = {
+        Authorization: `Bearer ${token}`,
+        ...(options.headers || {}),
+      };
 
-    if (!response.ok) {
-      throw new Error(
-        response.status >= 500
-          ? `Server error (HTTP ${response.status}). Please try again.`
-          : `Request failed (HTTP ${response.status}). Please check the details.`
-      );
-    }
+      let response;
+      try {
+        response = await fetch(url, { ...options, headers });
+      } catch {
+        throw new Error(
+          "Unable to connect to the server. Check your internet connection and try again."
+        );
+      }
 
-    return data;
-  };
+      if (response.status === 401 || response.status === 403) {
+        logoutAdmin(navigate);
+        throw new Error("Admin session expired or unauthorized. Please log in again.");
+      }
+
+      let data = {};
+      try {
+        data = await response.json();
+      } catch {
+        data = {};
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          response.status >= 500
+            ? `Server error (HTTP ${response.status}). Please try again.`
+            : data.error ||
+              data.message ||
+              `Request failed (HTTP ${response.status}). Please check the details.`
+        );
+      }
+
+      return data;
+    },
+    [navigate]
+  );
 
   const fetchData = useCallback(async (showLoader = true) => {
     if (navigator.onLine === false) {
@@ -110,7 +135,7 @@ const TdmJoins = () => {
     } finally {
       if (showLoader) setLoading(false);
     }
-  }, []);
+  }, [requestJson]);
 
   useEffect(() => {
     fetchData(true);
@@ -469,12 +494,19 @@ const TdmJoins = () => {
                       <td className="tabular-nums">
                         <div className="ca-tdm-stack">
                           <strong>{formatINR(join.entry_fee || 0)}</strong>
-                          <small>
-                            Prize: {formatINR(join.prize_pool || 0)} · Kill:{" "}
-                            {join.per_kill !== null && join.per_kill !== undefined
-                              ? formatINR(join.per_kill)
-                              : "N/A"}
-                          </small>
+                          {isSoloDynamicMode({
+                            mode: join.mode || join.team_type,
+                            type: join.match_type || join.type,
+                          }) ? (
+                            <small>Solo Top 10 Points</small>
+                          ) : (
+                            <small>
+                              Prize: {formatINR(join.prize_pool || 0)} · Kill:{" "}
+                              {join.per_kill !== null && join.per_kill !== undefined
+                                ? formatINR(join.per_kill)
+                                : "N/A"}
+                            </small>
+                          )}
                         </div>
                       </td>
 
