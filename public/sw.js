@@ -1,6 +1,6 @@
 /* eslint-disable no-restricted-globals */
 
-const CACHE_VERSION = "crimson-arena-admin-v1";
+const CACHE_VERSION = "crimson-arena-admin-v2";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 
 const PRECACHE_URLS = [
@@ -9,9 +9,9 @@ const PRECACHE_URLS = [
   "/offline.html",
   "/manifest.json",
   "/favicon.ico",
-  "/icon.svg",
   "/pwa-192x192.png",
   "/pwa-512x512.png",
+  "/pwa-maskable-512x512.png",
   "/apple-touch-icon.png",
 ];
 
