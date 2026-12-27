@@ -876,6 +876,16 @@ const TournamentManagement = () => {
     }
   };
 
+  const isHistoryTournament = (tournament) => {
+    const status = tournament?.status || "Draft";
+    const date = String(tournament?.date || "").slice(0, 10);
+    return (
+      activeSection === "history" ||
+      isLockedStatus(status) ||
+      Boolean(date && date < today)
+    );
+  };
+
   const deleteTournament = async (tournament) => {
     if (!isOnline) {
       notify("error", "Offline mode — reconnect to delete tournaments.");
@@ -883,28 +893,43 @@ const TournamentManagement = () => {
     }
 
     const joined = Number(tournament.joinedPlayers || 0);
+    const historyDelete = isHistoryTournament(tournament);
 
-    const confirmed = await askConfirm({
-      title: "Delete this tournament?",
-      message:
-        `"${tournament.name}" (${tournament.id}) will be permanently deleted. ` +
-        (joined > 0
-          ? `${joined} joined player${joined === 1 ? "" : "s"} will be refunded their entry fee. `
-          : "") +
-        "This action cannot be undone.",
-      confirmText: "Delete Tournament",
-      variant: "danger",
-    });
+    const confirmed = await askConfirm(
+      historyDelete
+        ? {
+            title: "Delete from history (No Refund)?",
+            message:
+              `"${tournament.name}" (${tournament.id}) will be permanently deleted from tournament history. ` +
+              "NO refund will be issued and player wallet balances will NOT be changed. This action cannot be undone.",
+            confirmText: "Delete Without Refund",
+            variant: "danger",
+          }
+        : {
+            title: "Delete this tournament?",
+            message:
+              `"${tournament.name}" (${tournament.id}) will be permanently deleted. ` +
+              (joined > 0
+                ? `${joined} joined player${joined === 1 ? "" : "s"} will be refunded their entry fee. `
+                : "") +
+              "This action cannot be undone.",
+            confirmText: "Delete Tournament",
+            variant: "danger",
+          }
+    );
 
     if (!confirmed) return;
 
     setActionId(tournament.id);
 
     try {
-      const result = await apiRequest(
-        `/api/admin/tournaments/${encodeURIComponent(tournament.id)}`,
-        { method: "DELETE" }
-      );
+      const endpoint = historyDelete
+        ? `/api/admin/tournaments/${encodeURIComponent(
+            tournament.id
+          )}?mode=history&noRefund=true`
+        : `/api/admin/tournaments/${encodeURIComponent(tournament.id)}`;
+
+      const result = await apiRequest(endpoint, { method: "DELETE" });
 
       const refundedPlayers = Number(result.result?.refunded_players || 0);
       const totalRefunded = Number(result.result?.total_refunded || 0);
@@ -915,7 +940,11 @@ const TournamentManagement = () => {
 
       notify(
         "success",
-        `Tournament deleted. ${refundedPlayers} player${refundedPlayers === 1 ? "" : "s"} refunded, total ${formatINR(totalRefunded)}.`
+        historyDelete
+          ? "Tournament deleted from history (no refund issued)."
+          : `Tournament deleted. ${refundedPlayers} player${
+              refundedPlayers === 1 ? "" : "s"
+            } refunded, total ${formatINR(totalRefunded)}.`
       );
 
       loadTournaments();
@@ -1356,7 +1385,9 @@ const TournamentManagement = () => {
                             onClick={() => deleteTournament(tournament)}
                             disabled={busy || !isOnline}
                           >
-                            Delete
+                            {isHistoryTournament(tournament)
+                              ? "Delete History"
+                              : "Delete"}
                           </button>
                         </div>
                       </td>
